@@ -49,3 +49,4 @@ videos/
 Thumbs.db
 *.pem
 .vercel
+tmp/
