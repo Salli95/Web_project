@@ -1,40 +1,48 @@
-# Выпуск каталога в Coolify
+# Deploying to Coolify
 
-## Из ветки задачи в main
+Coolify builds `Salli95/Web_project` from `main` using [docker-compose.coolify.yml](docker-compose.coolify.yml). With automatic deployments enabled, merging a release pull request starts the build.
 
-1. Создайте ветку задачи от `dev`. Укажите номера требований в коммитах и PR, опишите причину изменения и способ проверки. В Issues укажите этап и ответственного.
-2. Проведите ревью и слейте PR в `dev` с сохранением истории авторов. Для выпуска откройте PR из проверенной `dev` в `main`.
-3. Дождитесь успешного CI и одобрения хотя бы одного другого участника. DevOps выполняет слияние через GitHub с merge commit. Прямой push в `main` запрещён по GIT-01. Слияние запускает автодеплой, если в Coolify включена интеграция.
-4. До первого выпуска проверьте резервную копию БД и тома видео. Запишите SHA последнего рабочего релиза. Если на стенде есть учебные аккаунты, подготовьте отдельную базу и согласованный с ней том видео. Запуск production на базе с демо-логинами блокируется. Существующие данные не сбрасывайте.
+## Before a release
 
-## Сервисы и трафик
+1. Start feature branches from `dev`. Link each issue to a milestone and an owner. Include requirement IDs, the reason for the change and test steps in the pull request.
+2. Review changes in `dev` and open a release pull request from `dev` to `main`. Wait for CI and approval from another team member. DevOps uses a merge commit on GitHub to keep the authors' history. GIT-01 rules out direct pushes to `main`.
+3. Record the last working commit. Back up the database and videos together and check that you can restore both.
 
-Источник — `Salli95/Web_project`, ветка `main`, путь `/docker-compose.coolify.yml`. Настройте домены на внутренние сервисы одной сети.
+Production uses the `postgres_prod` and `videos_prod` volumes. Keep their names across deployments. The old demo volumes are `postgres_data` and `videos`. The API refuses to start in production if the database contains demo logins.
 
-| Адрес | Куда направить | Условия |
+## Routing
+
+Use `course-catalog-final.salli95.win` for the site and API.
+
+| Path | Service | Proxy settings |
 |---|---|---|
-| `https://course-catalog-final.salli95.win` | `web:3000` | Сохранить Host и X-Forwarded-Proto. Пути `/web-api/*` принадлежат Next.js |
-| `https://course-catalog-final.salli95.win/api` | `api:8000` | Traefik снимает префикс `/api` ровно один раз. Uvicorn получает root path `/api` |
-| `wss://course-catalog-final.salli95.win/api/ws` | `api:8000/ws` | Передать Upgrade и Origin, исключить параметры билета из журналов |
-| `db:5432` | PostgreSQL 18 | Только внутренняя сеть, постоянный том на `/var/lib/postgresql` |
+| `/` and `/web-api/*` | `web:3000` | Keep `Host` and `X-Forwarded-Proto`. |
+| `/api/*` | `api:8000` | Strip `/api` once. Uvicorn uses `/api` as its root path. |
+| `/api/ws` | `api:8000/ws` | Forward `Upgrade` and `Origin`. Keep tickets out of logs. |
 
-### Тома выпуска
+Keep PostgreSQL on the internal network at `db:5432`. Allow 50 MiB uploads and enough time for a slow connection. Forward `Range`, `Content-Range`, `Content-Length` and `Accept-Ranges` so the player can seek.
 
-В production используются отдельные тома `postgres_prod` и `videos_prod`. У первого учебного стенда другие тома — `postgres_data` и `videos`. Переключение сохраняет их для отката. При повторном выпуске не меняйте имена production-томов. Восстанавливайте данные и видео из одной точки во времени.
+## Environment
 
-## Настройки перед выпуском
+Set these values in Coolify. Keep secrets out of Git. Compose sets unused credentials to `unused` because Coolify shares the project environment with all three services.
 
-Передайте значения через окружение проекта Coolify. Убедитесь, что они доступны Compose при сборке и запуске. Не копируйте в проект локальный файл с секретами.
+- Set `NEXT_PUBLIC_API_URL=/api` and `NEXT_PUBLIC_WS_URL=wss://course-catalog-final.salli95.win/api/ws` at build time. Rebuild the frontend if the domain changes.
+- Set `FRONTEND_ORIGIN=https://course-catalog-final.salli95.win`, `ACCESS_TOKEN_MINUTES=15` and `MAX_VIDEO_MB=50`. Next.js calls `http://api:8000` internally.
+- Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. Use the same credentials in `DATABASE_URL` with the `postgresql+psycopg` driver and host `db:5432`. URL-encode special characters in the password.
+- Generate a random `SECRET_KEY` of at least 32 characters. Set `ADMIN_EMAIL` and a 15–128 character `ADMIN_PASSWORD`. The API creates the first admin on startup. Changing the variable later leaves the existing password in place.
 
-- При сборке web задайте `NEXT_PUBLIC_API_URL=/api` и `NEXT_PUBLIC_WS_URL=wss://course-catalog-final.salli95.win/api/ws`. При смене домена нужна пересборка. Coolify подключает общий файл окружения к сервисам. В Compose чужие секреты заменены строкой `unused`, так как пустое значение платформа может заполнить повторно.
-- Для API и web задайте `FRONTEND_ORIGIN=https://course-catalog-final.salli95.win`, `ACCESS_TOKEN_MINUTES=15` и `MAX_VIDEO_MB=50`. Сервис web обращается к `http://api:8000`.
-- Для БД задайте `POSTGRES_USER`, `POSTGRES_PASSWORD` и `POSTGRES_DB`. Для API задайте отдельную переменную `DATABASE_URL` с драйвером `postgresql+psycopg` и узлом `db:5432`. Кодируйте спецсимволы пароля в URL.
-- API требует случайный `SECRET_KEY` длиной от 32 символов, отдельные `ADMIN_EMAIL` и `ADMIN_PASSWORD` длиной 15–128 символов. Пароль применяется при создании первого администратора. При следующем старте он не перезаписывается. `ENV=production` и `GRAPHQL_INTROSPECTION=false` заданы в файле выпуска.
-- По умолчанию оставьте `AI_MODE=mock`. Для live добавьте серверный ключ, модели и параметры индекса из README. Каталог и видео появляются при инициализации пустой production-базы. Демо-профили и демо-записи создаются только локально.
-- Проверьте, что прокси пропускает тело размером 50 МиБ и заголовок Range. Таймаут должен покрывать загрузку с медленной сети. Для потокового видео сохраняйте Content-Range, Content-Length и Accept-Ranges. Тестируйте в отдельном курсе.
+## AI settings
 
-## Приёмка DEP-05
+Start with `AI_MODE=mock` for offline use. Live requests may cost money.
 
-На HTTPS проверьте каталог и HSTS, `/api/health` должен вернуть 200. Для `/api/docs`, `/api/redoc` и `/api/openapi.json` ожидается 404. Запрос introspection в GraphQL должен получить ошибку. Демо-вход должен вернуть 401. Проверьте вход администратора, WSS в двух окнах, загрузку ролика на пределе размера и перемотку с ответом 206. После повторного выпуска проверьте тот же курс и видео. Полный `check_all.py` предназначен для изолированной разработки.
+For `AI_MODE=live`, set `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_EMBEDDING_MODEL` on the API. Use `OPENAI_BASE_URL` for a compatible provider. If you set `GEMINI_API_KEY`, the API uses Gemini for embeddings. We tested `GEMINI_EMBEDDING_MODEL=gemini-embedding-2` with `EMBEDDING_DIMENSIONS=3072` and `SEARCH_MIN_SCORE=0.58`. Check the [search examples](docs/DEMO.md#search-examples) again if you change models.
 
-Если релиз не проходит приёмку, остановите дальнейший выпуск, сохраните диагностические данные без секретов и оцените совместимость схемы с предыдущей версией. Верните рабочую версию через revert PR. Если схема несовместима, восстановите проверенную копию БД и согласованный том видео в отдельном окружении перед переключением трафика.
+Recreate the API container after changing settings. It updates stale vectors on startup. To retry a failed update, run `python reindex.py` inside the API container.
+
+## Release checks
+
+- Open the catalog over HTTPS and check the HSTS header. Expect `200` from `/api/health` and `404` from `/api/docs`, `/api/redoc` and `/api/openapi.json`. GraphQL introspection should fail.
+- Check that demo sign-in returns `401`. Sign in as admin and check live counts in two windows.
+- In a test course, upload a video at the size limit. Seek during playback and check for `206`. Confirm that the video still plays after the next deployment. Run `check_all.py` only in an isolated development environment.
+
+If a release fails, pause deployments and save logs with secrets removed. Check whether the previous version can read the current schema before opening a revert pull request. If it cannot, restore the database and matching videos in a separate environment and test them before switching traffic.

@@ -1,12 +1,12 @@
-# Курсор · каталог видеокурсов
+# Video course catalog
 
 [![CI](https://github.com/Salli95/Web_project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Salli95/Web_project/actions/workflows/ci.yml)
 
-Гость выбирает курс, студент смотрит уроки, отмечает прогресс, сохраняет избранное и обсуждает материал. Администратор управляет курсами и загружает видео. Счётчики обновляются через WebSocket, помощник подбирает курсы и отвечает со ссылками на каталог.
+Browse the [live catalog](https://course-catalog-final.salli95.win/courses) and open a course to see its lessons. Students can enroll, watch videos, track progress and leave comments. Admins manage courses and upload videos.
 
-## Запуск из пустого каталога
+## Run locally
 
-Нужны Git и Docker с Compose v2. В пустой папке выполните три команды. Точка в первой команде указывает на текущий каталог.
+You need Git and Docker with Compose v2. Run these three commands in an empty folder.
 
 ```sh
 git clone https://github.com/Salli95/Web_project.git .
@@ -14,28 +14,28 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Для запуска в фоне замените последнюю команду на `docker compose up --build --wait`. Если работаете с уже загруженной веткой, сохраните свой `.env` и сверьте имена переменных с [.env.example](.env.example). Для локальной проверки этой ветки с чистыми настройками подходит `docker compose --env-file .env.example up --build --wait`. Адрес репозитория выше по умолчанию загружает `main` после слияния PR.
+The first run sets up PostgreSQL and adds 12 courses, 8 student profiles and 10 video lessons. Open the [catalog](http://localhost:3000/courses) or the [sign-in page](http://localhost:3000/login). The API runs on port 8000 with [Swagger](http://localhost:8000/docs), [GraphQL](http://localhost:8000/graphql) and a [health check](http://localhost:8000/health).
 
-- [Сайт](http://localhost:3000) · [Каталог](http://localhost:3000/courses) · [Вход](http://localhost:3000/login)
-- [Swagger](http://localhost:8000/docs) · [GraphQL](http://localhost:8000/graphql) · [Состояние API](http://localhost:8000/health)
-- [Публичный стенд](https://course-catalog-final.salli95.win) · [Состояние публичного API](https://course-catalog-final.salli95.win/api/health). Порядок выпуска описан в [HANDOFF.md](HANDOFF.md).
+To try the changes on `dev` before release, add `--branch dev` after `git clone` in the first command. Stop the app with `docker compose down`. The database and videos stay in Docker volumes.
 
-PostgreSQL 18 доступен внутри сети Compose. После его запуска API применяет миграции, заполняет каталог и пересчитывает недостающие векторы. Затем стартует Next.js. В режиме разработки `generate-local` создаёт отдельный случайный ключ в томе `local_keys`. Удаление этого тома завершит действующие сессии. База и видео находятся в `postgres_data` и `videos`. Обычный `docker compose down` сохраняет их.
+## Local accounts
 
-## Демо-вход только для локальной разработки
-
-| Роль | Email | Пароль |
+| Account | Email | Password |
 |---|---|---|
-| Администратор | admin@example.com | `admin-demo-password` |
-| Студент с прогрессом | aigerim@example.com | `aigerim-demo-pass` |
-| Студент с записями | daniyar@example.com | `daniyar-demo-pass` |
-| Студент | asel@example.com | `asel-demo-password` |
+| Admin | admin@example.com | `admin-demo-password` |
+| Student with two lessons complete | aigerim@example.com | `aigerim-demo-pass` |
+| Student enrolled in three courses | daniyar@example.com | `daniyar-demo-pass` |
+| Student enrolled in AI and LLM Integration | asel@example.com | `asel-demo-password` |
 
-Первый запуск создаёт 12 курсов, 8 профилей и 10 уроков с видео. Для всех уроков используется короткий [тестовый ролик](api/seed/sample.mp4). Длительность в программе курса задаёт преподаватель. Сессия по умолчанию действует 15 минут.
+These accounts work only on the local setup. To see how progress works, sign in as Aigerim and open [My courses](http://localhost:3000/my-courses). Modern Frontend starts at 50%. All demo lessons use the same [six-second clip](api/seed/sample.mp4).
 
-## Проверки
+## Search
 
-Запустите из корня проекта на хосте с Python 3.13, когда три сервиса уже готовы. Понадобятся `ENV=development` и `AI_MODE=mock`.
+The catalog searches course titles. Sign in and open the [assistant](http://localhost:3000/assistant) to search by topic, get recommendations or ask a question. The default `mock` mode works offline. Try `FastAPI Python`. For live search, see [provider settings](HANDOFF.md#ai-settings).
+
+## Run the checks
+
+Keep the app running. In a second terminal, use Python 3.13 from the project root with the default `development` and `mock` settings.
 
 ```sh
 python -m pip install httpx==0.28.1 websockets==17.4
@@ -44,16 +44,12 @@ docker compose exec -T api python -m unittest test_advisor
 python check_all.py
 ```
 
-Скрипт использует переменные процесса `API_URL` (по умолчанию `http://localhost:8000`), `WEB_URL` (`http://localhost:3000`) и `MAX_VIDEO_MB` (50). При изменении лимита задайте то же значение на хосте и в API. Внутреннее имя `http://api:8000` использует сервер Next.js. Скрипт создаёт уникальные профили `check-…@example.test` и удаляет пробные курсы, файлы и записи. Удаления профилей в публичном API нет. Для полностью чистого прогона используйте отдельный проект Compose с новыми томами.
+A passing run ends with `N of N as expected` and exits with code 0. The script creates test accounts and removes its test courses and videos. Test accounts remain in the local database. If you change ports or the upload limit, set `API_URL`, `WEB_URL` and `MAX_VIDEO_MB` in the test terminal to match.
 
-Успешная проверка завершается строкой `N of N as expected` и кодом 0. [GitHub Actions](.github/workflows/ci.yml) также выполняет Ruff, `npm ci`, линтер и сборку фронтенда. Аудит зависимостей выполняется командами `pip-audit -r api/requirements.txt` в корне и `npm audit --omit=dev` в `web/`.
+## Project notes
 
-## Помощник
-
-В каталоге поиск идёт по названию. Для поиска по смыслу войдите в аккаунт и откройте `/assistant`. Режим `mock` работает локально, без внешних вызовов. Для него подходят `React forms` и `FastAPI Python`.
-
-Для `live` задайте на сервере `AI_MODE=live`, `OPENAI_API_KEY`, `OPENAI_MODEL` и `OPENAI_EMBEDDING_MODEL`. Адрес совместимого провайдера можно указать в `OPENAI_BASE_URL`. Если задан `GEMINI_API_KEY`, эмбеддинги получает Gemini, а модель выбирает `GEMINI_EMBEDDING_MODEL`. На публичном стенде используются `gemini-embedding-2`, `EMBEDDING_DIMENSIONS=3072` и `SEARCH_MIN_SCORE=0.58`. Порог зависит от модели и состава каталога.
-
-Пересоздайте API после изменения настроек. При запуске он обновит устаревшие векторы. Для повторной индексации после сбоя выполните `docker compose exec -T api python reindex.py`. Внешние вызовы могут быть платными. Без обоих ключей в `live` каталог доступен, а три маршрута помощника возвращают 503.
-
-[Архитектура](docs/ARCHITECTURE.md) · [План](docs/PROPOSAL.md) · [Показ на 7 минут](docs/DEMO.md) · [Команда](docs/TEAM.md) · [Журнал](docs/AI_USE.md)
+- [Project plan](docs/PROPOSAL.md) and [team roles](docs/TEAM.md)
+- [Architecture and permissions](docs/ARCHITECTURE.md)
+- [Seven-minute demo](docs/DEMO.md)
+- [How we used AI](docs/AI_USE.md)
+- [Frontend setup](web/FRONTEND.md) and [deployment](HANDOFF.md)

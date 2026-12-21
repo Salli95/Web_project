@@ -1,35 +1,17 @@
-# Курсор · интерфейс каталога
+# Frontend
 
-Код находится в web. Для локального запуска с уже работающим API из этой папки выполните `npm ci` и `npm run dev`. Проверки — `npm run lint` и `npm run build`. Корневой .env не входит в коммит.
+For the full app, follow the [root README](../README.md). To work on the frontend alone, start the API first. From `web/` run `npm ci` and `npm run dev`. Open [localhost:3000](http://localhost:3000).
 
-## Настройки деплоя
+## How the pages load
 
-- API_URL доступен только серверу Next.js. В Compose используется http://api:8000.
-- NEXT_PUBLIC_WS_URL для стенда — wss://course-catalog-final.salli95.win/api/ws. Переменную можно задать при сборке. Без неё локально используется адрес NEXT_PUBLIC_API_URL с суффиксом /ws, на внешнем домене с локальным адресом API используется /api/ws на этом же домене.
-- На проде передайте контейнеру web FRONTEND_ORIGIN=https://course-catalog-final.salli95.win и MAX_VIDEO_MB. Без этих переменных проверяется Origin относительно Host и протокола запроса, в форме указан лимит 50 МБ. Прокси должен сохранять Host, X-Forwarded-Proto и Range.
-- /web-api/* обслуживает Next.js. Префикс /api/* остаётся за FastAPI. GET и PUT /web-api/lessons/{id}/video передают видеопоток без multipart. У PUT обязателен Origin.
-- Защищённые операции идут через Server Actions или обработчик видео. Cookie session доступна только серверу. При прямом переходе на защищённую страницу без действующей сессии пользователь видит форму входа с сообщением об истечении сессии. После входа он возвращается по проверенному пути next.
+- The catalog stores filters and sorting in the URL. Next.js fetches the selected page and reads `X-Total-Count` for pagination.
+- My courses gets the course, enrollment date and progress in one GraphQL query. Screens that need a complete REST list fetch 100 items at a time.
+- Next.js reads the `HttpOnly` session cookie on the server. Protected pages redirect signed-out visitors to login and keep the return path in `next`.
+- The course page uses a one-time ticket for live updates. If the socket drops, it reconnects and refreshes the counts.
+- The player and upload form use `GET` and `PUT` on `/web-api/lessons/{id}/video`. The handler checks the upload origin, streams the file and passes Range requests to the API.
 
-## Контракт для стыковки
+The API uses camelCase fields. Forms display validation messages from the `errors` array in a Problem Details response. See [permissions](../docs/ARCHITECTURE.md#permissions) for the full route list and [deployment settings](../HANDOFF.md#environment) for the public URLs.
 
-Используются camelCase, ошибки в формате Problem Details с errors из пар field и message. Учётная запись возвращает studentId. У регистрации поддерживается как выдача access_token, так и автоматический вход после ответа без токена. Список курсов ожидает X-Total-Count, lessonsCount, durationSeconds и enrolledCount. Страница /my-courses запрашивает student(id: ID!) → enrollments → course и progress за один запрос к GraphQL. На исходной схеме лабораторной при отсутствии полей прогресса показывается список из REST без процентов.
+## Before a pull request
 
-Для полных списков уроков, записей, комментариев и избранного Next.js запрашивает страницы по 100 элементов. Каталог использует выбранный пользователем размер страницы. Права на дополнительные функции проверяет API.
-
-| Запрос | Ответ или тело |
-| --- | --- |
-| GET /favorites | Массив объектов курса текущего студента |
-| PUT и DELETE /favorites/{courseId} | Добавить или снять закладку. Допускается 204 |
-| GET /courses/{courseId}/similar?limit=4 | Массив с courseId или id и title |
-| GET /lessons/{lessonId}/comments | Массив с id, studentId, studentName, text и createdAt |
-| POST /lessons/{lessonId}/comments | JSON с полем text до 1000 знаков |
-| DELETE /comments/{id} | Удаление своего комментария либо модерация администратором |
-
-## Проверка перед слиянием
-
-1. Гость открывает /courses, меняет тип, уровень, сортировку, размер страницы. Закладка или лайк ведут на /login с возвратом. Проверьте /register и истечение сессии.
-2. Студент записывается на курс. Во втором окне под другим пользователем видны изменения лайков и числа записей. После перезапуска API статус возвращается в «онлайн».
-3. Проверьте /my-courses, просмотр превью и обычного урока, перемотку, отметку и снятие прогресса. Отмена записи требует подтверждения.
-4. В /admin/courses создайте курс и урок. В /admin/courses/{id}/lessons проверьте черновик после 413 или 415, замену видео и удаление. Студент видит отказ в доступе.
-5. Проверьте три формы /assistant, сохранение и снятие закладок на /favorites, ссылки на похожие курсы и удаление комментариев.
-6. На ширине 360 и 1280 проверьте каталог, курс и вход с клавиатуры. Измерьте Lighthouse Accessibility. На стенде проверьте 206/416 у видео и подключение WSS.
+Run `npm run lint` and `npm run build`. Try the [demo](../docs/DEMO.md) with two browser profiles. Check the catalog, a course and the login page at 360 and 1280 pixels. Test keyboard navigation, visible focus and a Lighthouse accessibility score of at least 90 on each page.
