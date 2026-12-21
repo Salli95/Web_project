@@ -1,6 +1,22 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from typing import Annotated
+
+from email_validator import EmailNotValidError, validate_email
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+
+
+def _validate_email(value: str) -> str:
+    """Validate email syntax while allowing RFC 2606 .test domains (QA-02)."""
+    try:
+        return validate_email(
+            value, check_deliverability=False, test_environment=True
+        ).normalized
+    except EmailNotValidError as exc:
+        raise ValueError(str(exc)) from None
+
+
+EmailAddress = Annotated[str, AfterValidator(_validate_email)]
 
 
 class CamelModel(BaseModel):
@@ -24,7 +40,7 @@ class CourseOut(CamelModel):
 
 class StudentIn(CamelModel):
     name: str = Field(min_length=2)
-    email: EmailStr
+    email: EmailAddress
 
 
 class StudentOut(StudentIn):
@@ -60,8 +76,14 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class RegisterIn(CamelModel):
+    email: EmailAddress
+    name: str = Field(min_length=2)
+    password: str = Field(min_length=15, max_length=128)
+
+
 class UserOut(CamelModel):
     id: int
-    email: EmailStr
+    email: EmailAddress
     role: str
     student_id: int | None

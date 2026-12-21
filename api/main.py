@@ -13,6 +13,7 @@ import counter
 import problem
 import services
 from auth import AdminUser, CurrentUser, can_access_student
+from config import settings
 from db import get_db
 from models import Course, Enrollment, Student
 from schemas import (
@@ -26,17 +27,22 @@ from schemas import (
     UserOut,
 )
 
-app = FastAPI(title="Course Catalog API")
+app = FastAPI(
+    title="Course Catalog API",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
+)
 problem.install(app)
 counter.install(app)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+    allow_origins=settings.allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Range"],
+    expose_headers=["X-Total-Count"],
 )
 
 SessionDep = Annotated[Session, Depends(get_db)]
