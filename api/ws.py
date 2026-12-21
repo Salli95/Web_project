@@ -121,7 +121,7 @@ def origin_allowed(origin: str | None) -> bool:
     if not origin:
         return False
     normalized = origin.strip().rstrip("/")
-    return normalized in settings.frontend_origins
+    return normalized in settings.allowed_origins
 
 
 @router.post(

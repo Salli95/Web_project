@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 from config import settings
-from services import ServiceError
+from service_error import ServiceError
 
 logger = logging.getLogger("course_catalog.video")
 

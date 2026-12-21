@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
+from security import log_security_event
 from services import ServiceError
 
 BASE = "https://example.com/problems/"
@@ -101,13 +102,27 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def on_http_error(request: Request, exc: StarletteHTTPException):
-        phrase = HTTPStatus(exc.status_code).phrase
-        detail = exc.detail if exc.detail != phrase else None
+        title = HTTPStatus(exc.status_code).phrase
+        detail = exc.detail if exc.detail != title else None
+        if exc.status_code in (401, 403, 429) and not getattr(
+            request.state, "security_logged", False
+        ):
+            log_security_event(
+                exc.status_code,
+                "access_denied",
+                email=getattr(request.state, "auth_email", None),
+                user_id=getattr(request.state, "user_id", None),
+                path=request.url.path,
+            )
+        err_type = (
+            BASE + "rate-limited" if exc.status_code == 429 else "about:blank"
+        )
         return problem(
             request,
             exc.status_code,
-            phrase,
+            title,
             detail=detail,
+            type=err_type,
             headers=exc.headers,
         )
 

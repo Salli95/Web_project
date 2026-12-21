@@ -422,7 +422,7 @@ extensions = [
     MaxAliasesLimiter(max_alias_count=10),
     MaskErrors(should_mask_error=should_mask),
 ]
-if not settings.graphql_introspection:
+if not settings.introspection_enabled:
     extensions.append(DisableIntrospection())
 
 schema = strawberry.Schema(

@@ -7,7 +7,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Course, Enrollment, Lesson, LessonProgress, Student
+from models import Course, Enrollment, Lesson, LessonProgress, Student, User
+from service_error import ServiceError
 from video_storage import delete_video_file
 
 logger = logging.getLogger("course_catalog.services")
@@ -15,6 +16,7 @@ logger = logging.getLogger("course_catalog.services")
 # Constraint name -> (code, message). Names come from naming_convention in db.py.
 CONSTRAINT_ERRORS = {
     "students_email_key": ("EMAIL_TAKEN", "Student with this email already exists"),
+    "users_email_key": ("EMAIL_TAKEN", "Email is already in use"),
     "courses_pkey": ("COURSE_ID_TAKEN", "Course with this ID already exists"),
     "enrollments_course_id_student_id_key": (
         "ALREADY_ENROLLED",
@@ -23,21 +25,6 @@ CONSTRAINT_ERRORS = {
     "enrollments_course_id_fkey": ("COURSE_NOT_FOUND", "Course not found"),
     "enrollments_student_id_fkey": ("STUDENT_NOT_FOUND", "Student not found"),
 }
-
-
-class ServiceError(Exception):
-    """Expected error: carries a code that REST and GraphQL translate differently."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        headers: dict[str, str] | None = None,
-    ):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.headers = headers
 
 
 def commit(
@@ -504,13 +491,46 @@ def set_lesson_progress(
 
 
 def create_student(db: Session, name: str, email: str) -> Student:
-    if len(name.strip()) < 2:
+    cleaned_name = name.strip()
+    if len(cleaned_name) < 2:
         raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
-    student = Student(name=name, email=email)
+    student = Student(name=cleaned_name, email=email.strip().lower())
     db.add(student)
     commit(db)
     db.refresh(student)
     return student
+
+
+def register_student(
+    db: Session, email: str, name: str, password_hash: str
+) -> User:
+    """Create a student profile and user account in one transaction (FR-03)."""
+    cleaned_name = name.strip()
+    if len(cleaned_name) < 2:
+        raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
+    normalized_email = email.strip().lower()
+    student = Student(name=cleaned_name, email=normalized_email)
+    db.add(student)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint_name = getattr(exc.orig.diag, "constraint_name", None)
+        known = CONSTRAINT_ERRORS.get(constraint_name)
+        if known is None:
+            raise
+        raise ServiceError(*known) from exc
+
+    user = User(
+        email=normalized_email,
+        password_hash=password_hash,
+        role="student",
+        student_id=student.id,
+    )
+    db.add(user)
+    commit(db)
+    db.refresh(user)
+    return user
 
 
 def enroll(db: Session, course_id: str, student_id: int) -> Enrollment:
