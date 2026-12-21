@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager
+import logging
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -12,10 +15,10 @@ from graphql_api import graphql_app
 
 import auth
 import counter
-import logging
 import problem
 import services
 import video_storage
+import ws
 from auth import AdminUser, CurrentUser, OptionalUser, can_access_student
 from config import settings
 from db import get_db
@@ -41,7 +44,16 @@ from schemas import (
     UserOut,
 )
 
-app = FastAPI(title="Course Catalog API")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    ws.hub.set_loop(asyncio.get_running_loop())
+    try:
+        yield
+    finally:
+        ws.hub.set_loop(None)
+
+
+app = FastAPI(title="Course Catalog API", lifespan=lifespan)
 problem.install(app)
 counter.install(app)
 
@@ -56,6 +68,7 @@ app.add_middleware(
 
 SessionDep = Annotated[Session, Depends(get_db)]
 app.include_router(auth.router)
+app.include_router(ws.router)
 app.include_router(graphql_app, prefix="/graphql")
 
 
@@ -175,7 +188,7 @@ def create_course(data: CourseCreateIn, db: SessionDep, _: AdminUser):
 def update_course(
     course_id: str, data: CourseUpdateIn, db: SessionDep, _: AdminUser
 ):
-    return services.update_course(
+    course = services.update_course(
         db,
         course_id,
         title=data.title,
@@ -184,6 +197,8 @@ def update_course(
         level=data.level,
         is_elective=data.is_elective,
     )
+    ws.hub.broadcast_threadsafe({"type": "course.updated", "courseId": course_id})
+    return course
 
 
 @app.delete(
@@ -194,6 +209,7 @@ def update_course(
 )
 def delete_course(course_id: str, db: SessionDep, _: AdminUser):
     services.delete_course(db, course_id)
+    ws.hub.broadcast_threadsafe({"type": "course.deleted", "courseId": course_id})
     return Response(status_code=204)
 
 
@@ -205,7 +221,11 @@ def delete_course(course_id: str, db: SessionDep, _: AdminUser):
 )
 def like_course(course_id: str, db: SessionDep, _: CurrentUser):
     services.like_course(db, course_id)
-    return services.get_course_detail(db, course_id)
+    detail = services.get_course_detail(db, course_id)
+    ws.hub.broadcast_threadsafe(
+        {"type": "course.liked", "courseId": course_id, "likes": detail["likes"]}
+    )
+    return detail
 
 
 @app.post("/students", response_model=StudentOut, status_code=201)
@@ -213,11 +233,26 @@ def create_student(data: StudentIn, db: SessionDep, _: AdminUser):
     return services.create_student(db, data.name, data.email)
 
 
-@app.post("/enrollments", response_model=EnrollmentOut, status_code=201)
+@app.post(
+    "/enrollments",
+    response_model=EnrollmentOut,
+    status_code=201,
+    summary="Enroll a student in a course (owner or admin)",
+    responses=problem.errors(401, 403, 404, 409, 422),
+)
 def create_enrollment(data: EnrollmentIn, db: SessionDep, user: CurrentUser):
     if not can_access_student(user, data.student_id):
         raise HTTPException(403, "You can enroll only yourself")
-    return services.enroll(db, data.course_id, data.student_id)
+    enrollment = services.enroll(db, data.course_id, data.student_id)
+    enrolled = services.count_course_enrollments(db, data.course_id)
+    ws.hub.broadcast_threadsafe(
+        {
+            "type": "enrollment.created",
+            "courseId": data.course_id,
+            "enrolled": enrolled,
+        }
+    )
+    return enrollment
 
 
 @app.delete(
@@ -230,11 +265,19 @@ def delete_enrollment(
     enrollment_id: int, db: SessionDep, user: CurrentUser
 ):
     try:
-        services.delete_enrollment(
+        course_id = services.delete_enrollment(
             db, enrollment_id, user.role, user.student_id
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None
+    enrolled = services.count_course_enrollments(db, course_id)
+    ws.hub.broadcast_threadsafe(
+        {
+            "type": "enrollment.deleted",
+            "courseId": course_id,
+            "enrolled": enrolled,
+        }
+    )
     return Response(status_code=204)
 
 

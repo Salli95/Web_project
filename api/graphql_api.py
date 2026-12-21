@@ -19,6 +19,7 @@ from strawberry.permission import BasePermission
 from strawberry.types import Info
 
 import services
+import ws
 from auth import can_access_student, get_optional_user
 from config import settings
 from db import get_db
@@ -374,6 +375,16 @@ class Mutation:
             enrollment = services.enroll(
                 info.context.db, input.course_id, student_id
             )
+            enrolled = services.count_course_enrollments(
+                info.context.db, input.course_id
+            )
+            ws.hub.broadcast_threadsafe(
+                {
+                    "type": "enrollment.created",
+                    "courseId": input.course_id,
+                    "enrolled": enrolled,
+                }
+            )
             return EnrollPayload(enrollment=enrollment)
         except services.ServiceError as err:
             return EnrollPayload(user_errors=as_user_errors(err))
@@ -382,6 +393,13 @@ class Mutation:
     def like_course(self, info: Info, id: strawberry.ID) -> LikePayload:
         try:
             course = services.like_course(info.context.db, id)
+            ws.hub.broadcast_threadsafe(
+                {
+                    "type": "course.liked",
+                    "courseId": course.id,
+                    "likes": course.likes,
+                }
+            )
             return LikePayload(course=course)
         except services.ServiceError as err:
             return LikePayload(user_errors=as_user_errors(err))
