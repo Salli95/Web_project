@@ -1,10 +1,12 @@
-# Team & Roles
+# Команда и зоны ответственности
 
-> Update with team member names before Stage 1 — see specification section 3 and `DOC-05`.
+В таблице приведены имена авторов из истории Git. Номера указывают, за какую часть общего результата отвечает участник. Публичный выпуск и история ревью проверяются отдельно.
 
-| Role | Team Member | Responsible For | Requirements |
-|------|-------------|-----------------|--------------|
-| Frontend | *TBD* | Next.js pages, states, forms, video player/upload UI, session/DAL, security headers, live counters, AI page | FR, UI, VID-06–07, SEC-05–07, RT-04 |
-| Backend | *TBD* | REST & GraphQL, service layer, errors, video upload/delivery, WebSocket channel, API permissions | FR, API, VID-02–05, SEC-01, SEC-09, SEC-14, RT-01–03 |
-| Data and Security | *TBD* | DB schema & migrations, auth, rate limiting, permissions, lesson & embedding tables | FR-03, API-03, API-06, VID-01, SEC, AI-05 |
-| DevOps and AI | *TBD* | Docker Compose & video volume, CI, `check_all.py`, deployment, OpenAI client/mock, search & RAG | DEP, QA, AI, DOC-01 |
+| Роль | Автор в Git | Реализация | Требования |
+|---|---|---|---|
+| Frontend | Gisg | Каталог, личный кабинет, авторизация, плеер, админка, интерфейсы помощника и дополнительных функций | FR-01–07, UI-01–05, VID-06–07, SEC-05–07, RT-04, FX-01–02 |
+| Backend | Leylin | REST, GraphQL, сервисы, видео, права, события, маршруты помощника и дополнительных функций | FR-01–07, API-01–05, VID-02–05, SEC-01, SEC-09, SEC-14, RT-01–03, FX-02, DOC-05 |
+| Data и Security | Jackie_JONAS | Ограничения и миграции, учётные записи, данные уроков и прогресса, таблицы избранного, комментариев и векторов | FR-03, FR-08, API-03, API-06, VID-01, SEC-02–04, SEC-08, SEC-10–13, AI-05, FX-02, DOC-03 |
+| DevOps и AI | Salli laptop | Контейнеры, CI, сквозные проверки, индексация, рекомендации, поиск, сценарий показа и подготовка выпуска | DEP-01–04, конфигурация DEP-05, QA-01–05, AI-01–07, DOC-01, DOC-04 |
+
+Каждый участник отвечает за свои коммиты, объяснение решений и участие в ревью по GIT-01–02.

@@ -1,26 +1,17 @@
-"""REST adapter routes for AI search, recommendations, and RAG (AI-02..AI-07).
+"""Authenticated catalog assistant routes (AI-02–07)."""
 
-Delegates model, prompt, and embedding logic to DevOps/AI's `ai_service` module.
-Expected `ai_service` interface:
-  - Exceptions: `AiUnavailableError`, `AiBadResponseError`
-  - `search_courses(db: Session, query: str, limit: int) -> list[dict]`
-  - `recommend_courses(db: Session, user: User, interests: str) -> dict`
-  - `ask_catalog(db: Session, question: str) -> dict`
-  - `update_course_embedding(db: Session, course: Course) -> None` (called from services.py)
-"""
-
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, field_validator
 from sqlalchemy.orm import Session
 
+import ai_service
 import problem
 from auth import CurrentUser
 from db import get_db
 from rate_limit import ai_limiter
 from schemas import CamelModel, StrictCamelModel
-from services import ServiceError
 
 SessionDep = Annotated[Session, Depends(get_db)]
 router = APIRouter(tags=["ai"])
@@ -80,40 +71,6 @@ class AskOut(CamelModel):
     model: str
 
 
-def _load_ai_service() -> Any:
-    try:
-        import ai_service  # type: ignore[import-not-found]
-    except ImportError:
-        raise ServiceError(
-            "AI_UNAVAILABLE", "AI service is currently unavailable"
-        ) from None
-    return ai_service
-
-
-def _call_ai(ai_module: Any, func_name: str, *args: Any, **kwargs: Any) -> Any:
-    func = getattr(ai_module, func_name, None)
-    if not callable(func):
-        raise ServiceError(
-            "AI_UNAVAILABLE", "AI service is currently unavailable"
-        )
-    unavailable_exc = getattr(ai_module, "AiUnavailableError", ())
-    bad_response_exc = getattr(ai_module, "AiBadResponseError", ())
-    try:
-        return func(*args, **kwargs)
-    except ServiceError:
-        raise
-    except Exception as exc:
-        if bad_response_exc and isinstance(exc, bad_response_exc):
-            raise ServiceError(
-                "AI_BAD_RESPONSE", "AI returned an invalid response"
-            ) from exc
-        if unavailable_exc and isinstance(exc, unavailable_exc):
-            raise ServiceError(
-                "AI_UNAVAILABLE", "AI service is currently unavailable"
-            ) from exc
-        raise
-
-
 @router.get(
     "/search",
     response_model=list[SearchResultOut],
@@ -145,8 +102,7 @@ def search_courses(
     ai_limiter.enforce(
         f"ai:{user.id}", "AI rate limit exceeded (10 requests per minute)"
     )
-    module = _load_ai_service()
-    return _call_ai(module, "search_courses", db, cleaned, limit)
+    return ai_service.search_courses(db, cleaned, limit)
 
 
 @router.post(
@@ -163,8 +119,7 @@ def recommend_courses(
     ai_limiter.enforce(
         f"ai:{user.id}", "AI rate limit exceeded (10 requests per minute)"
     )
-    module = _load_ai_service()
-    return _call_ai(module, "recommend_courses", db, user, data.interests)
+    return ai_service.recommend_courses(db, user, data.interests)
 
 
 @router.post(
@@ -181,5 +136,4 @@ def ask_catalog(
     ai_limiter.enforce(
         f"ai:{user.id}", "AI rate limit exceeded (10 requests per minute)"
     )
-    module = _load_ai_service()
-    return _call_ai(module, "ask_catalog", db, data.question)
+    return ai_service.ask_catalog(db, data.question)

@@ -36,6 +36,7 @@ class Course(Base):
             name="id_slug",
         ),
         Index("courses_level_idx", "level"),
+        Index("courses_title_idx", "title"),
         Index("courses_is_elective_idx", "is_elective"),
         Index("courses_likes_idx", "likes"),
     )

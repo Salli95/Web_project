@@ -1,14 +1,14 @@
 # Architecture & Design Decisions
 
-> Baseline consolidated from the Lab 1–9 READMEs (`web/`, `api/`, `db/`). Update this file as the team implements Stages 10–15.
+The migration chain in `api/alembic` defines the running database. Earlier laboratory measurements are kept in the historical appendix.
 
 ## System Overview
 
-| Layer | Directory | Current Baseline (Labs 1–9) |
+| Layer | Directory | Implementation |
 |-------|-----------|-----------------------------|
-| Frontend | `web/` | Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind CSS, shadcn/ui, SWR; pages `/`, `/about`, `/courses`, `/courses/[id]`, `/filter`, `/login`, `/account`; `httpOnly`/`Secure`/`SameSite=Lax` session cookie, `proxy.ts`, `verifySession()` DAL |
+| Frontend | `web/` | Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind CSS, shadcn/ui, student and administrator pages, streaming video proxy; `httpOnly`/`Secure`/`SameSite=Lax` session cookie, `proxy.ts`, `verifySession()` DAL |
 | Backend | `api/` | FastAPI, Pydantic v2, Strawberry GraphQL (DataLoader, `userErrors`), `services.py`, Problem Details (`problem.py`), `X-SQL-Queries` (`counter.py`), JWT login (`PyJWT`) with Argon2id (`pwdlib`) |
-| Database | `db/` + `api/alembic/` | PostgreSQL, SQLAlchemy 2.x, Alembic (`0001`–`0004`), `psycopg` 3; Lab 6 SQL scripts & experiments in `db/` |
+| Database | `db/` + `api/alembic/` | PostgreSQL, SQLAlchemy 2.x, Alembic (`0001`–`0006`), `psycopg` 3; Lab 6 SQL scripts & experiments in `db/` |
 
 ### Shared Configuration
 
@@ -16,7 +16,7 @@ A single `.env` file lives at the repository root (`.env.example` holds the temp
 - `api/config.py` loads `../.env` relative to itself with `extra="ignore"`.
 - `web/next.config.ts` reads only `API_URL`, `FRONTEND_ORIGIN`, and `NEXT_PUBLIC_*` keys from `../.env` so backend secrets never enter Next.js or the browser bundle.
 
-## ER Diagram (Updated for Migration `0005`)
+## ER Diagram (Migration `0006`)
 
 ```mermaid
 erDiagram
@@ -125,6 +125,96 @@ flowchart LR
     API --> AI
 ```
 
+## Permissions Table (Section 5.1 + Extra Features FX-01/FX-02)
+
+| REST route | Access | Extra feature? |
+|------------|--------|----------------|
+| `GET /health` | all | Core |
+| `POST /auth/register`, `POST /auth/login` | all | Core |
+| `GET /me` | signed-in | Core |
+| `GET /courses`, `GET /courses/{id}`, `GET /stats/courses` | all | Core |
+| `POST /courses/{id}/like` | signed-in | Core |
+| `POST /courses`, `PUT /courses/{id}`, `DELETE /courses/{id}` | admin | Core |
+| `GET /courses/{id}/lessons` | all (public fields + video-only; admin sees drafts + file info) | Core |
+| `POST /courses/{id}/lessons`, `PUT /lessons/{id}`, `DELETE /lessons/{id}`, `PUT /lessons/{id}/video` | admin | Core |
+| `GET /lessons/{id}`, `GET /lessons/{id}/video` | enrolled, admin; preview - signed-in | Core |
+| `PUT /lessons/{id}/progress` | enrolled | Core |
+| `GET /courses/{id}/progress` | signed-in | Core |
+| `POST /enrollments`, `DELETE /enrollments/{id}` | owner, admin | Core |
+| `GET /enrollments`, `POST /students` | admin | Core |
+| `GET /students/{id}`, `GET /students/{id}/enrollments` | owner, admin | Core |
+| `GET /search`, `POST /ai/recommend`, `POST /ai/ask`, `POST /ws/ticket`, `GET /ws` | signed-in | Core |
+| `GET /favorites`, `PUT /favorites/{courseId}`, `DELETE /favorites/{courseId}` | student (own list only) | FX: Favorites (1 pt) |
+| `GET /courses/{courseId}/similar` | all | FX: Similar courses (1 pt) |
+| `GET /lessons/{lessonId}/comments`, `POST /lessons/{lessonId}/comments` | GET follows lesson access. POST requires a student with lesson access | FX: Lesson comments (1 pt) |
+| `DELETE /comments/{id}` | owner, admin | FX: Lesson comments (1 pt) |
+
+### GraphQL and WebSocket
+
+| Operation | Access |
+|---|---|
+| courses, course, Course.enrolledCount, lessons, lessonsCount, durationSeconds | Public, published lessons and public fields only |
+| me, likeCourse | Signed in |
+| students, enrollments, Course.enrollments, createStudent | Administrator |
+| student, Student.email, Student.enrollments, Enrollment.progress, enroll | Owner or administrator |
+| WS ticket and connection | Signed in, exact Origin, one use within 30 seconds |
+
+Lists accept limits from 1 to 100. The depth limit is 5 and the alias limit is 10. Business failures use userErrors. Authorization failures appear in GraphQL errors.
+
+## Known Limitations (Specification Section 2)
+
+- No email confirmation, password recovery, or two-factor authentication.
+- No refresh tokens or server-side JWT revocation: tokens expire after 15 minutes (`ACCESS_TOKEN_MINUTES`).
+- Likes increment a counter without a per-user uniqueness limit.
+- Single API instance only (in-memory login rate limiter, WebSocket registry, and local disk video volume).
+- No video transcoding (HLS/adaptive bitrate), CDN, or cloud object storage: MP4/WebM files are stored on server disk in `VIDEO_DIR`.
+- No payments, emails, UI translations, or mobile app.
+
+## Architecture Decisions (`DOC-03`: Chosen — Why — Rejected)
+
+1. **`403 Forbidden` vs `404 Not Found` for someone else's objects**
+   - **Chosen:** Return **`403 Forbidden`** consistently for unauthorized access to another user's student profile/enrollments (`owner, admin` rows) and unauthorized lesson videos.
+   - **Why:** Matches the existing Lab 9 baseline (`api/main.py` and `try_access.py`), makes debugging and automated role-matrix checks unambiguous, and clearly distinguishes "missing resource" (`404`) from "insufficient permission" (`403`).
+   - **Rejected:** Returning `404` for all foreign objects. `404` hides object existence (useful against ID enumeration), but diverges from the Lab 9 baseline and makes missing-vs-forbidden harder to diagnose during team integration; we still keep `404` for draft lessons (`video_key IS NULL`) because drafts must appear nonexistent to non-admins per Section 5.1.
+
+2. **Login attempt counter storage and multi-instance behavior (`SEC-03`)**
+   - **Chosen:** Thread-safe in-memory sliding-window counter (`LoginRateLimiter` in `api/security.py`, 5 failed attempts per 15 min per normalized email, returning `429` + `Retry-After`).
+   - **Why:** Zero extra infrastructure (matches single-process `uvicorn` in `DEP-01`), deterministic and easy to test in `check_all.py`.
+   - **Rejected:** Database table for every failed attempt (extra write load per brute-force request) and Redis (extra container not needed for single instance).
+   - **Known limitation & multi-instance risk:** Limiting by email alone lets an attacker lock out a known user's address (email DoS), and with 2+ API instances each process holds its own memory so the effective limit multiplies by the instance count. Fix at scale: shared Redis counter combining `(email, IP)`.
+
+3. **WebSocket authentication with one-time tickets (`RT-02`)**
+   - **Chosen:** Next.js calls `POST /ws/ticket` with the Bearer JWT from the `httpOnly` cookie; FastAPI returns a `secrets.token_urlsafe(32)` ticket valid for 30 s and single-use; browser connects to `/ws?ticket=...` with `Origin` checked against `FRONTEND_ORIGIN`.
+   - **Why:** The browser WebSocket API cannot set custom `Authorization` headers, and putting a JWT in the query string would leak it into server/proxy access logs, browser history, and `Referer` headers.
+   - **Rejected:** Putting the JWT in `?token=...` or relaxing the session cookie to JS-readable storage (`localStorage` / non-`httpOnly`).
+
+4. **WebSocket broadcasting with multiple API instances (`RT-01`)**
+   - **Chosen:** In-process connection registry inside the single `uvicorn` worker.
+   - **Why:** Simple, fast, and aligned with the single-instance deployment (`DEP-01`).
+   - **What breaks with 2+ instances & fix:** A client connected to instance A never receives events triggered by a REST write on instance B. Fix at scale: publish committed events via PostgreSQL `LISTEN/NOTIFY` or Redis Pub/Sub so every API instance broadcasts to its local sockets.
+
+5. **Embeddings storage and `SEARCH_MIN_SCORE` calibration (`AI-05`, `AI-06`)**
+   - **Chosen:** Store embeddings in PostgreSQL as `real[]` (`ARRAY(REAL)` on existing `postgres:18` image) with cosine similarity computed in Python, alongside `model`, `content_hash`, and `updated_at`.
+   - **Why:** Explicitly permitted by spec Section 4, requires zero change to the existing `postgres:18` Docker/Coolify image and volume, and keeps the index in the same transaction system as the catalog.
+   - **Rejected:** Switching to `pgvector/pgvector:pg18` right away (avoids disrupting the active Coolify Postgres 18 volume; can be upgraded later if catalog grows large).
+   - **Threshold calibration:** With 512 dimensions, the 12 seeded courses and mock-bow-v1, the top scores were 0.459 for `React`, 0.487 for `React forms`, 0.487 for `FastAPI Python` and 0.378 for `SQLAlchemy Alembic`. A single term such as `beginner` can score 0.333. We kept `SEARCH_MIN_SCORE=0.25` to retain short queries. The unrelated query `paleobotany oceanography volcanology meteorology` had no hits above this threshold. A hash collision also returned the QA course at 0.283 for the Alembic query. Mock ranking approximates word overlap. For `live` mode with `gemini-embedding-2` (`EMBEDDING_DIMENSIONS=3072`), the three `DEMO.md` Russian prompts scored `0.6549`–`0.6841` on the expected courses while the two unrelated prompts (`орхидеи` and `paleobotany ...`) peaked at `0.3888` and `0.5078`, so production uses `SEARCH_MIN_SCORE=0.58`.
+
+6. **Video upload, streaming delivery, and multi-instance limits (`VID-03`, `VID-04`, `SEC-14`)**
+   - **Chosen:** Raw `PUT /lessons/{id}/video` body read via `request.stream()` after admin check, validated by magic bytes (`ftyp` / `1A 45 DF A3`), stored as `<uuid>.mp4/.webm` in the named Docker volume `videos` (`VIDEO_DIR=/data/videos`), and streamed through a Next.js Route Handler (`/web-api/lessons/[id]/video`, excluded from `proxy.ts` matcher) with HTTP `Range` (`206`/`416`) support.
+   - **Why:** Avoids FastAPI buffering `multipart/form-data` before auth, avoids Next.js Server Action 1 MB and `proxy.ts` 10 MB body truncation limits, keeps the JWT hidden from browser JS, and prevents Traefik `/api/*` route collisions.
+   - **Rejected:** Storing video bytes in PostgreSQL (bloats DB/backups), `multipart/form-data` + `UploadFile` (accepts full file before `401`), and third-party cloud storage/transcoding (out of scope).
+   - **Multi-instance risk:** A local Docker volume is attached to one host/container; with 2+ API instances on different nodes, an upload on node A would return `404 video-not-found` on node B. Fix at scale: shared object storage (S3/R2/MinIO) or a shared network filesystem.
+
+7. **Configuration and failure handling (DEP-02, SEC-10, AI-04)**
+   - Local Compose explicitly requests a generated JWT key. The non-root API persists it in a separate named volume. A missing or empty key fails configuration. A shared signing key in source control would be predictable to all clones.
+   - In production the platform supplies the key and initial administrator. A database containing development accounts blocks startup. The deployment exposes only the proxy. See [the release procedure](../HANDOFF.md).
+   - The official OpenAI Python SDK handles live calls. The application limits the request timeout to 18 seconds, disables SDK retries and permits one retry for invalid generated content. Only approved public fields enter the course context. Pydantic validates recommendation IDs, reasons and uniqueness. RAG links are generated from retrieved rows.
+   - A hash of title, description and level plus the model name and vector size determines freshness. Failure to compute a vector leaves the course transaction intact. The next reindex retries missing or stale vectors. Similar courses use only current stored vectors.
+
+## Historical appendix · laboratories 1–9
+
+The following notes describe previous experiments and the initial access gaps. The current permissions table above supersedes the historical matrix.
+
 ## Frontend Baseline (Labs 1–2 & 9)
 
 - **File-Based Routing (App Router):** `/`, `/about`, `/courses`, `/courses/[id]`, `/filter`, `/login`, `/account`
@@ -232,71 +322,3 @@ Query: `SELECT * FROM enrollments WHERE student_id = 777;`
 | 6 | Field permission vs root permission; non-null | Emails leaked via alternate paths / whole object nulled | Multiple GraphQL paths; error bubbling | Field-level nullable `IsSelfOrAdmin` |
 | 7 | Forged cookie; `proxy.ts`-only protection | `307 -> /login` with DAL vs `200` without | `proxy.ts` checks cookie presence only | Kept `verifySession()` in `app/account/page.tsx` |
 | 8 | Copied token after logout | Returns `200` on `GET /me` until `exp` | Stateless JWT remains valid until 15-min expiry | Short 15-minute `exp` (no revocation in project scope) |
-
-## Target Permissions Table (Section 5.1 + Extra Features FX-01/FX-02)
-
-| REST route | Access | Extra feature? |
-|------------|--------|----------------|
-| `GET /health` | all | Core |
-| `POST /auth/register`, `POST /auth/login` | all | Core |
-| `GET /me` | signed-in | Core |
-| `GET /courses`, `GET /courses/{id}`, `GET /stats/courses` | all | Core |
-| `POST /courses/{id}/like` | signed-in | Core |
-| `POST /courses`, `PUT /courses/{id}`, `DELETE /courses/{id}` | admin | Core |
-| `GET /courses/{id}/lessons` | all (public fields + video-only; admin sees drafts + file info) | Core |
-| `POST /courses/{id}/lessons`, `PUT /lessons/{id}`, `DELETE /lessons/{id}`, `PUT /lessons/{id}/video` | admin | Core |
-| `GET /lessons/{id}`, `GET /lessons/{id}/video` | enrolled, admin; preview - signed-in | Core |
-| `PUT /lessons/{id}/progress` | enrolled | Core |
-| `GET /courses/{id}/progress` | signed-in | Core |
-| `POST /enrollments`, `DELETE /enrollments/{id}` | owner, admin | Core |
-| `GET /enrollments`, `POST /students` | admin | Core |
-| `GET /students/{id}`, `GET /students/{id}/enrollments` | owner, admin | Core |
-| `GET /search`, `POST /ai/recommend`, `POST /ai/ask`, `POST /ws/ticket`, `GET /ws` | signed-in | Core |
-| `GET /favorites`, `PUT /favorites/{courseId}`, `DELETE /favorites/{courseId}` | signed-in (own list only) | FX: Favorites (1 pt) |
-| `GET /courses/{courseId}/similar` | all | FX: Similar courses (1 pt) |
-| `GET /lessons/{lessonId}/comments`, `POST /lessons/{lessonId}/comments` | enrolled, admin; preview - signed-in | FX: Lesson comments (1 pt) |
-| `DELETE /comments/{id}` | owner, admin | FX: Lesson comments (1 pt) |
-
-## Known Limitations (Specification Section 2)
-
-- No email confirmation, password recovery, or two-factor authentication.
-- No refresh tokens or server-side JWT revocation: tokens expire after 15 minutes (`ACCESS_TOKEN_MINUTES`).
-- Likes increment a counter without a per-user uniqueness limit.
-- Single API instance only (in-memory login rate limiter, WebSocket registry, and local disk video volume).
-- No video transcoding (HLS/adaptive bitrate), CDN, or cloud object storage: MP4/WebM files are stored on server disk in `VIDEO_DIR`.
-- No payments, emails, UI translations, or mobile app.
-
-## Architecture Decisions (`DOC-03`: Chosen — Why — Rejected)
-
-1. **`403 Forbidden` vs `404 Not Found` for someone else's objects**
-   - **Chosen:** Return **`403 Forbidden`** consistently for unauthorized access to another user's student profile/enrollments (`owner, admin` rows) and unauthorized lesson videos.
-   - **Why:** Matches the existing Lab 9 baseline (`api/main.py` and `try_access.py`), makes debugging and automated role-matrix checks unambiguous, and clearly distinguishes "missing resource" (`404`) from "insufficient permission" (`403`).
-   - **Rejected:** Returning `404` for all foreign objects. `404` hides object existence (useful against ID enumeration), but diverges from the Lab 9 baseline and makes missing-vs-forbidden harder to diagnose during team integration; we still keep `404` for draft lessons (`video_key IS NULL`) because drafts must appear nonexistent to non-admins per Section 5.1.
-
-2. **Login attempt counter storage and multi-instance behavior (`SEC-03`)**
-   - **Chosen:** Thread-safe in-memory sliding-window counter (`LoginRateLimiter` in `api/security.py`, 5 failed attempts per 15 min per normalized email, returning `429` + `Retry-After`).
-   - **Why:** Zero extra infrastructure (matches single-process `uvicorn` in `DEP-01`), deterministic and easy to test in `check_all.py`.
-   - **Rejected:** Database table for every failed attempt (extra write load per brute-force request) and Redis (extra container not needed for single instance).
-   - **Known limitation & multi-instance risk:** Limiting by email alone lets an attacker lock out a known user's address (email DoS), and with 2+ API instances each process holds its own memory so the effective limit multiplies by the instance count. Fix at scale: shared Redis counter combining `(email, IP)`.
-
-3. **WebSocket authentication with one-time tickets (`RT-02`)**
-   - **Chosen:** Next.js calls `POST /ws/ticket` with the Bearer JWT from the `httpOnly` cookie; FastAPI returns a `secrets.token_urlsafe(32)` ticket valid for 30 s and single-use; browser connects to `/ws?ticket=...` with `Origin` checked against `FRONTEND_ORIGIN`.
-   - **Why:** The browser WebSocket API cannot set custom `Authorization` headers, and putting a JWT in the query string would leak it into server/proxy access logs, browser history, and `Referer` headers.
-   - **Rejected:** Putting the JWT in `?token=...` or relaxing the session cookie to JS-readable storage (`localStorage` / non-`httpOnly`).
-
-4. **WebSocket broadcasting with multiple API instances (`RT-01`)**
-   - **Chosen:** In-process connection registry inside the single `uvicorn` worker.
-   - **Why:** Simple, fast, and aligned with the single-instance deployment (`DEP-01`).
-   - **What breaks with 2+ instances & fix:** A client connected to instance A never receives events triggered by a REST write on instance B. Fix at scale: publish committed events via PostgreSQL `LISTEN/NOTIFY` or Redis Pub/Sub so every API instance broadcasts to its local sockets.
-
-5. **Embeddings storage and `SEARCH_MIN_SCORE` calibration (`AI-05`, `AI-06`)**
-   - **Chosen:** Store embeddings in PostgreSQL as `real[]` (`ARRAY(REAL)` on existing `postgres:18` image) with cosine similarity computed in Python, alongside `model`, `content_hash`, and `updated_at`.
-   - **Why:** Explicitly permitted by spec Section 4, requires zero change to the existing `postgres:18` Docker/Coolify image and volume, and handles a small course catalog in sub-millisecond time.
-   - **Rejected:** Switching to `pgvector/pgvector:pg18` right away (avoids disrupting the active Coolify Postgres 18 volume; can be upgraded later if catalog grows large).
-   - **Threshold calibration:** `SEARCH_MIN_SCORE` will be calibrated by DevOps/AI against 3–5 representative in-catalog and out-of-catalog queries on the 12 seeded courses once `AI-06` is wired up.
-
-6. **Video upload, streaming delivery, and multi-instance limits (`VID-03`, `VID-04`, `SEC-14`)**
-   - **Chosen:** Raw `PUT /lessons/{id}/video` body read via `request.stream()` after admin check, validated by magic bytes (`ftyp` / `1A 45 DF A3`), stored as `<uuid>.mp4/.webm` in the named Docker volume `videos` (`VIDEO_DIR=/data/videos`), and streamed through a Next.js Route Handler (`/web-api/lessons/[id]/video`, excluded from `proxy.ts` matcher) with HTTP `Range` (`206`/`416`) support.
-   - **Why:** Avoids FastAPI buffering `multipart/form-data` before auth, avoids Next.js Server Action 1 MB and `proxy.ts` 10 MB body truncation limits, keeps the JWT hidden from browser JS, and prevents Traefik `/api/*` route collisions.
-   - **Rejected:** Storing video bytes in PostgreSQL (bloats DB/backups), `multipart/form-data` + `UploadFile` (accepts full file before `401`), and third-party cloud storage/transcoding (out of scope).
-   - **Multi-instance risk:** A local Docker volume is attached to one host/container; with 2+ API instances on different nodes, an upload on node A would return `404 video-not-found` on node B. Fix at scale: shared object storage (S3/R2/MinIO) or a shared network filesystem.
