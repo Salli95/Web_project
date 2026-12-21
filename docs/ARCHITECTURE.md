@@ -16,47 +16,114 @@ A single `.env` file lives at the repository root (`.env.example` holds the temp
 - `api/config.py` loads `../.env` relative to itself with `extra="ignore"`.
 - `web/next.config.ts` reads only `API_URL`, `FRONTEND_ORIGIN`, and `NEXT_PUBLIC_*` keys from `../.env` so backend secrets never enter Next.js or the browser bundle.
 
-## ER Diagram (Current Baseline — Lab 6–9)
+## ER Diagram (Updated for Migration `0005`)
 
 ```mermaid
 erDiagram
     COURSES ||--o{ ENROLLMENTS : "course enrollments"
     STUDENTS ||--o{ ENROLLMENTS : "student enrollments"
     STUDENTS ||--o| USERS : "optional account"
+    COURSES ||--o{ LESSONS : "video lessons"
+    STUDENTS ||--o{ LESSON_PROGRESS : "completed by"
+    LESSONS ||--o{ LESSON_PROGRESS : "progress marks"
+    COURSES ||--o| COURSE_EMBEDDINGS : "search vector"
+    STUDENTS ||--o{ FAVORITES : "saved courses"
+    COURSES ||--o{ FAVORITES : "favorited by"
+    LESSONS ||--o{ LESSON_COMMENTS : "lesson thread"
+    STUDENTS ||--o{ LESSON_COMMENTS : "written by"
 
     COURSES {
-        text id PK "course slug"
-        text title
-        text description
-        integer credits
-        boolean is_elective
-        integer likes
-        text level
+        text id PK "slug <= 64"
+        text title "3..120 chars"
+        text description "<= 2000 chars"
+        integer credits "> 0"
+        boolean is_elective "default false"
+        integer likes ">= 0"
+        text level "beginner|intermediate|advanced"
     }
 
     STUDENTS {
         bigint id PK
-        text name
-        text email UK
+        text name ">= 2 chars"
+        text email UK "lowercase CHECK"
     }
 
     ENROLLMENTS {
         bigint id PK
-        text course_id FK
-        bigint student_id FK
+        text course_id FK "RESTRICT"
+        bigint student_id FK "CASCADE"
         timestamptz enrolled_at
     }
 
     USERS {
         bigint id PK
-        text email UK
-        text password_hash
-        text role
-        bigint student_id FK
+        text email UK "lowercase CHECK"
+        text password_hash "Argon2id"
+        text role "student|admin"
+        bigint student_id FK "nullable UK, SET NULL"
+    }
+
+    LESSONS {
+        bigint id PK
+        text course_id FK "CASCADE"
+        integer position ">= 1"
+        text title "3..120 chars"
+        text description "<= 2000 chars"
+        integer duration_seconds "1..21600"
+        boolean is_preview "default false"
+        text video_key UK "nullable UUID filename"
+        text video_type "nullable mp4|webm"
+        bigint video_size "nullable > 0"
+    }
+
+    LESSON_PROGRESS {
+        bigint student_id PK_FK "CASCADE"
+        bigint lesson_id PK_FK "CASCADE"
+        timestamptz completed_at
+    }
+
+    COURSE_EMBEDDINGS {
+        text course_id PK_FK "CASCADE"
+        text model
+        text content_hash
+        real_array embedding "non-empty real[]"
+        timestamptz updated_at
+    }
+
+    FAVORITES {
+        bigint student_id PK_FK "CASCADE"
+        text course_id PK_FK "CASCADE"
+        timestamptz created_at
+    }
+
+    LESSON_COMMENTS {
+        bigint id PK
+        bigint lesson_id FK "CASCADE"
+        bigint student_id FK "CASCADE"
+        text text "1..1000 chars"
+        timestamptz created_at
     }
 ```
 
-*(Note: verify `users` columns against `api/models.py` and `api/alembic/versions/0004_create_users.py` when adding Stage 11 lesson/video/embedding tables.)*
+### Target System Diagram
+
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Web["web (Next.js 16)"]
+    API["api (FastAPI + GraphQL + WS)"]
+    DB["db (PostgreSQL 18)"]
+    Vol[("videos volume (VIDEO_DIR)")]
+    AI["OpenAI API / mock"]
+
+    Browser -- "HTML, Server Actions, /web-api/* video" --> Web
+    Browser -- "public catalog reads" --> API
+    Browser -- "WebSocket (/ws?ticket=...)" --> API
+    Web -- "Authorization: Bearer JWT (http://api:8000)" --> API
+    API --> DB
+    API --> Vol
+    API --> AI
+```
 
 ## Frontend Baseline (Labs 1–2 & 9)
 
@@ -166,12 +233,70 @@ Query: `SELECT * FROM enrollments WHERE student_id = 777;`
 | 7 | Forged cookie; `proxy.ts`-only protection | `307 -> /login` with DAL vs `200` without | `proxy.ts` checks cookie presence only | Kept `verifySession()` in `app/account/page.tsx` |
 | 8 | Copied token after logout | Returns `200` on `GET /me` until `exp` | Stateless JWT remains valid until 15-min expiry | Short 15-minute `exp` (no revocation in project scope) |
 
-## Upcoming Decisions to Document (Stages 10–14)
+## Target Permissions Table (Section 5.1 + Extra Features FX-01/FX-02)
 
-- 403 vs 404 for someone else's objects
-- Login rate-limit counter storage and multi-instance behavior
-- WebSocket ticket auth and why JWT is excluded from URL
-- WebSocket broadcast scaling (`LISTEN/NOTIFY` or Redis)
-- Embeddings storage and `SEARCH_MIN_SCORE` calibration
-- Video upload/delivery (Next.js body limits, HTTP Range, disk storage, multi-instance behavior)
-- Known limitations from specification section 2
+| REST route | Access | Extra feature? |
+|------------|--------|----------------|
+| `GET /health` | all | Core |
+| `POST /auth/register`, `POST /auth/login` | all | Core |
+| `GET /me` | signed-in | Core |
+| `GET /courses`, `GET /courses/{id}`, `GET /stats/courses` | all | Core |
+| `POST /courses/{id}/like` | signed-in | Core |
+| `POST /courses`, `PUT /courses/{id}`, `DELETE /courses/{id}` | admin | Core |
+| `GET /courses/{id}/lessons` | all (public fields + video-only; admin sees drafts + file info) | Core |
+| `POST /courses/{id}/lessons`, `PUT /lessons/{id}`, `DELETE /lessons/{id}`, `PUT /lessons/{id}/video` | admin | Core |
+| `GET /lessons/{id}`, `GET /lessons/{id}/video` | enrolled, admin; preview - signed-in | Core |
+| `PUT /lessons/{id}/progress` | enrolled | Core |
+| `GET /courses/{id}/progress` | signed-in | Core |
+| `POST /enrollments`, `DELETE /enrollments/{id}` | owner, admin | Core |
+| `GET /enrollments`, `POST /students` | admin | Core |
+| `GET /students/{id}`, `GET /students/{id}/enrollments` | owner, admin | Core |
+| `GET /search`, `POST /ai/recommend`, `POST /ai/ask`, `POST /ws/ticket`, `GET /ws` | signed-in | Core |
+| `GET /favorites`, `PUT /favorites/{courseId}`, `DELETE /favorites/{courseId}` | signed-in (own list only) | FX: Favorites (1 pt) |
+| `GET /courses/{courseId}/similar` | all | FX: Similar courses (1 pt) |
+| `GET /lessons/{lessonId}/comments`, `POST /lessons/{lessonId}/comments` | enrolled, admin; preview - signed-in | FX: Lesson comments (1 pt) |
+| `DELETE /comments/{id}` | owner, admin | FX: Lesson comments (1 pt) |
+
+## Known Limitations (Specification Section 2)
+
+- No email confirmation, password recovery, or two-factor authentication.
+- No refresh tokens or server-side JWT revocation: tokens expire after 15 minutes (`ACCESS_TOKEN_MINUTES`).
+- Likes increment a counter without a per-user uniqueness limit.
+- Single API instance only (in-memory login rate limiter, WebSocket registry, and local disk video volume).
+- No video transcoding (HLS/adaptive bitrate), CDN, or cloud object storage: MP4/WebM files are stored on server disk in `VIDEO_DIR`.
+- No payments, emails, UI translations, or mobile app.
+
+## Architecture Decisions (`DOC-03`: Chosen — Why — Rejected)
+
+1. **`403 Forbidden` vs `404 Not Found` for someone else's objects**
+   - **Chosen:** Return **`403 Forbidden`** consistently for unauthorized access to another user's student profile/enrollments (`owner, admin` rows) and unauthorized lesson videos.
+   - **Why:** Matches the existing Lab 9 baseline (`api/main.py` and `try_access.py`), makes debugging and automated role-matrix checks unambiguous, and clearly distinguishes "missing resource" (`404`) from "insufficient permission" (`403`).
+   - **Rejected:** Returning `404` for all foreign objects. `404` hides object existence (useful against ID enumeration), but diverges from the Lab 9 baseline and makes missing-vs-forbidden harder to diagnose during team integration; we still keep `404` for draft lessons (`video_key IS NULL`) because drafts must appear nonexistent to non-admins per Section 5.1.
+
+2. **Login attempt counter storage and multi-instance behavior (`SEC-03`)**
+   - **Chosen:** Thread-safe in-memory sliding-window counter (`LoginRateLimiter` in `api/security.py`, 5 failed attempts per 15 min per normalized email, returning `429` + `Retry-After`).
+   - **Why:** Zero extra infrastructure (matches single-process `uvicorn` in `DEP-01`), deterministic and easy to test in `check_all.py`.
+   - **Rejected:** Database table for every failed attempt (extra write load per brute-force request) and Redis (extra container not needed for single instance).
+   - **Known limitation & multi-instance risk:** Limiting by email alone lets an attacker lock out a known user's address (email DoS), and with 2+ API instances each process holds its own memory so the effective limit multiplies by the instance count. Fix at scale: shared Redis counter combining `(email, IP)`.
+
+3. **WebSocket authentication with one-time tickets (`RT-02`)**
+   - **Chosen:** Next.js calls `POST /ws/ticket` with the Bearer JWT from the `httpOnly` cookie; FastAPI returns a `secrets.token_urlsafe(32)` ticket valid for 30 s and single-use; browser connects to `/ws?ticket=...` with `Origin` checked against `FRONTEND_ORIGIN`.
+   - **Why:** The browser WebSocket API cannot set custom `Authorization` headers, and putting a JWT in the query string would leak it into server/proxy access logs, browser history, and `Referer` headers.
+   - **Rejected:** Putting the JWT in `?token=...` or relaxing the session cookie to JS-readable storage (`localStorage` / non-`httpOnly`).
+
+4. **WebSocket broadcasting with multiple API instances (`RT-01`)**
+   - **Chosen:** In-process connection registry inside the single `uvicorn` worker.
+   - **Why:** Simple, fast, and aligned with the single-instance deployment (`DEP-01`).
+   - **What breaks with 2+ instances & fix:** A client connected to instance A never receives events triggered by a REST write on instance B. Fix at scale: publish committed events via PostgreSQL `LISTEN/NOTIFY` or Redis Pub/Sub so every API instance broadcasts to its local sockets.
+
+5. **Embeddings storage and `SEARCH_MIN_SCORE` calibration (`AI-05`, `AI-06`)**
+   - **Chosen:** Store embeddings in PostgreSQL as `real[]` (`ARRAY(REAL)` on existing `postgres:18` image) with cosine similarity computed in Python, alongside `model`, `content_hash`, and `updated_at`.
+   - **Why:** Explicitly permitted by spec Section 4, requires zero change to the existing `postgres:18` Docker/Coolify image and volume, and handles a small course catalog in sub-millisecond time.
+   - **Rejected:** Switching to `pgvector/pgvector:pg18` right away (avoids disrupting the active Coolify Postgres 18 volume; can be upgraded later if catalog grows large).
+   - **Threshold calibration:** `SEARCH_MIN_SCORE` will be calibrated by DevOps/AI against 3–5 representative in-catalog and out-of-catalog queries on the 12 seeded courses once `AI-06` is wired up.
+
+6. **Video upload, streaming delivery, and multi-instance limits (`VID-03`, `VID-04`, `SEC-14`)**
+   - **Chosen:** Raw `PUT /lessons/{id}/video` body read via `request.stream()` after admin check, validated by magic bytes (`ftyp` / `1A 45 DF A3`), stored as `<uuid>.mp4/.webm` in the named Docker volume `videos` (`VIDEO_DIR=/data/videos`), and streamed through a Next.js Route Handler (`/web-api/lessons/[id]/video`, excluded from `proxy.ts` matcher) with HTTP `Range` (`206`/`416`) support.
+   - **Why:** Avoids FastAPI buffering `multipart/form-data` before auth, avoids Next.js Server Action 1 MB and `proxy.ts` 10 MB body truncation limits, keeps the JWT hidden from browser JS, and prevents Traefik `/api/*` route collisions.
+   - **Rejected:** Storing video bytes in PostgreSQL (bloats DB/backups), `multipart/form-data` + `UploadFile` (accepts full file before `401`), and third-party cloud storage/transcoding (out of scope).
+   - **Multi-instance risk:** A local Docker volume is attached to one host/container; with 2+ API instances on different nodes, an upload on node A would return `404 video-not-found` on node B. Fix at scale: shared object storage (S3/R2/MinIO) or a shared network filesystem.

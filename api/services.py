@@ -4,11 +4,13 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Course, Enrollment, Student
+from models import Course, Enrollment, Student, User
 
 # Constraint name -> (code, message). Names come from naming_convention in db.py.
 CONSTRAINT_ERRORS = {
     "students_email_key": ("EMAIL_TAKEN", "Student with this email already exists"),
+    "users_email_key": ("EMAIL_TAKEN", "Email is already in use"),
+    "courses_pkey": ("COURSE_ID_TAKEN", "Course with this ID already exists"),
     "enrollments_course_id_student_id_key": (
         "ALREADY_ENROLLED",
         "Student is already enrolled in this course",
@@ -40,13 +42,46 @@ def commit(db: Session) -> None:
 
 
 def create_student(db: Session, name: str, email: str) -> Student:
-    if len(name.strip()) < 2:
+    cleaned_name = name.strip()
+    if len(cleaned_name) < 2:
         raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
-    student = Student(name=name, email=email)
+    student = Student(name=cleaned_name, email=email.strip().lower())
     db.add(student)
     commit(db)
     db.refresh(student)
     return student
+
+
+def register_student(
+    db: Session, email: str, name: str, password_hash: str
+) -> User:
+    """Create a student profile and user account in one transaction (FR-03)."""
+    cleaned_name = name.strip()
+    if len(cleaned_name) < 2:
+        raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
+    normalized_email = email.strip().lower()
+    student = Student(name=cleaned_name, email=normalized_email)
+    db.add(student)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint_name = getattr(exc.orig.diag, "constraint_name", None)
+        known = CONSTRAINT_ERRORS.get(constraint_name)
+        if known is None:
+            raise
+        raise ServiceError(*known) from exc
+
+    user = User(
+        email=normalized_email,
+        password_hash=password_hash,
+        role="student",
+        student_id=student.id,
+    )
+    db.add(user)
+    commit(db)
+    db.refresh(user)
+    return user
 
 
 def enroll(db: Session, course_id: str, student_id: int) -> Enrollment:

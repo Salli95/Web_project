@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
+from security import log_security_event
 from services import ServiceError
 
 BASE = "https://example.com/problems/"
@@ -16,9 +17,11 @@ BASE = "https://example.com/problems/"
 PROBLEMS = {
     "EMAIL_TAKEN": (409, "email-taken", "Email already in use"),
     "ALREADY_ENROLLED": (409, "already-enrolled", "Already enrolled"),
+    "COURSE_ID_TAKEN": (409, "course-id-taken", "Course ID already in use"),
     "COURSE_NOT_FOUND": (404, "course-not-found", "Course not found"),
     "STUDENT_NOT_FOUND": (404, "student-not-found", "Student not found"),
     "INVALID_NAME": (422, "invalid-name", "Invalid name"),
+    "RATE_LIMITED": (429, "rate-limited", "Too many requests"),
 }
 
 
@@ -76,12 +79,36 @@ def install(app: FastAPI) -> None:
     async def on_http_error(request: Request, exc: StarletteHTTPException):
         title = HTTPStatus(exc.status_code).phrase
         detail = exc.detail if exc.detail != title else None
+        if exc.status_code in (401, 403, 429) and not getattr(
+            request.state, "security_logged", False
+        ):
+            log_security_event(
+                exc.status_code,
+                "access_denied",
+                email=getattr(request.state, "auth_email", None),
+                user_id=getattr(request.state, "user_id", None),
+                path=request.url.path,
+            )
+        err_type = (
+            BASE + "rate-limited" if exc.status_code == 429 else "about:blank"
+        )
         return problem(
             request,
             exc.status_code,
             title,
             detail=detail,
+            type=err_type,
             headers=exc.headers,
+        )
+
+    @app.exception_handler(Exception)
+    async def on_unexpected_error(request: Request, exc: Exception):
+        return problem(
+            request,
+            500,
+            "Internal Server Error",
+            detail="An unexpected error occurred",
+            type=BASE + "internal-error",
         )
 
     @app.exception_handler(RequestValidationError)
