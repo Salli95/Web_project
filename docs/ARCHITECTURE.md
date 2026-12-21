@@ -1,5 +1,7 @@
 # Architecture
 
+Next.js serves the pages. FastAPI checks permissions and reads PostgreSQL. The browser connects to FastAPI over WebSocket for live course counts.
+
 ```mermaid
 flowchart LR
     Browser -->|Pages and video| Web[Next.js]
@@ -25,15 +27,18 @@ erDiagram
     LESSONS ||--o{ LESSON_COMMENTS : contains
 ```
 
-Next.js reads the JWT from an `HttpOnly` cookie and sends it to FastAPI as a bearer token. FastAPI checks the user's role and ownership. Strawberry DataLoader batches related GraphQL reads to avoid one query per course. [Alembic migrations](../api/alembic/versions/) define the schema.
+## How a request works
 
-The catalog filter changes the URL in the browser. Next.js reads the public catalog on the server. FastAPI also permits public GET requests from the configured frontend origin. Catalog, enrollment, lesson, statistics, favorites and comment lists use `page` and `page_size` (default 20, maximum 100). Next.js retrieves all pages when the screen needs the full list. Search and similar courses have their own `limit`.
+- Changing a filter updates the URL. Next.js asks the API for that page of courses. Most lists start at 20 items and allow up to 100 per page.
+- Next.js reads the JWT from the `HttpOnly` session cookie and sends it to FastAPI as a bearer token. FastAPI checks the role and the owner of the record.
+- My courses uses one GraphQL query. Strawberry DataLoader fetches related rows in batches. In our tests, one enrollment and five enrollments both took six SQL queries.
+- [Alembic](../api/alembic/versions/) manages the schema. Videos live in a Docker volume. Each lesson stores the file key, type and size.
 
-The UI uses Lucide for consistent SVG icons and class-variance-authority to share button styles across shadcn components. The official OpenAI SDK handles both generation and embeddings through separately configured endpoints.
+We use Lucide for icons, class-variance-authority for shared button styles and the OpenAI SDK for chat and embeddings.
 
 ## Permissions
 
-Protected REST routes return `401` without a valid token. Only admins see drafts and file details in lesson lists.
+Protected REST routes return `401` without a valid token. Only admins can see drafts and file details. Everyone else gets `404` for a draft.
 
 | Who | REST and WebSocket |
 |---|---|
@@ -44,7 +49,7 @@ Protected REST routes return `401` without a valid token. Only admins see drafts
 | Owner or admin | `GET /students/{id}`, `GET /students/{id}/enrollments`, `POST /enrollments`, `DELETE /enrollments/{id}` |
 | Admin | `POST /students`, `GET /enrollments`, `POST /courses`, `PUT /courses/{id}`, `DELETE /courses/{id}` |
 | Admin | `POST /courses/{id}/lessons`, `PUT /lessons/{id}`, `DELETE /lessons/{id}`, `PUT /lessons/{id}/video` |
-| Enrolled student or admin, anyone signed in for previews | `GET /lessons/{id}`, `GET /lessons/{id}/video`, `GET /lessons/{id}/comments` |
+| Enrolled students and admins. Any signed-in user for previews. | `GET /lessons/{id}`, `GET /lessons/{id}/video`, `GET /lessons/{id}/comments` |
 | Enrolled student | `PUT /lessons/{id}/progress` |
 | Student, own list only | `GET /favorites`, `PUT /favorites/{id}`, `DELETE /favorites/{id}` |
 | Student with lesson access | `POST /lessons/{id}/comments` |
@@ -57,20 +62,22 @@ Protected REST routes return `401` without a valid token. Only admins see drafts
 | Owner or admin | `student`, `Student.email`, `Student.enrollments`, `Enrollment.progress`, `enroll` |
 | Admin | `students`, `enrollments`, `Course.enrollments`, `createStudent` |
 
-## Design decisions
+## Why we made these choices
 
-| Choice | Why | Alternative and trade-off |
+| Decision | Reason | Alternative |
 |---|---|---|
-| Return `403` for another student's records. | Clients can distinguish denied access from a missing record. | A blanket `404` hides that distinction. We use it for drafts so only admins can discover them. |
-| Count failed logins in memory per email. Five failures in 15 minutes trigger `429` on the next attempt. | One worker needs no extra service. Anyone who knows an email can temporarily lock it out. | Two workers count separately. A shared Redis counter would enforce one limit across both. |
-| Next.js exchanges the JWT for a single-use, 30-second WebSocket ticket. FastAPI checks `Origin`. | Browser WebSockets cannot set a bearer header. | A JWT in the URL could leak through proxy logs and remain usable until expiry. |
-| Broadcast committed changes to sockets in the API process. | One worker can reach every connected client. | With two workers, clients miss changes on the other worker. PostgreSQL `LISTEN/NOTIFY` could relay them. |
-| Store vectors as PostgreSQL `real[]` and calculate cosine similarity in Python. | Scanning 12 courses is cheap. | A pgvector index would speed up larger searches but requires an extension. |
-| Stream raw uploads through a Next.js Route Handler outside `proxy.ts`. FastAPI checks admin access and saves files in the `videos` volume at `VIDEO_DIR` (50 MiB default upload limit). | This avoids the 1 MB Server Action and 10 MB proxy limits. HTTP Range supports seeking (`206`, or `416` for invalid ranges). | Storing videos in PostgreSQL enlarges backups. Separate hosts cannot see each other's local files and would need shared storage. |
+| Return `403` for another student's records. | The app can tell a permission error from a missing record. | `404` would hide whether the record exists. We use it for drafts. |
+| Count failed logins per email in memory. | One API process handles all requests. After five failures in 15 minutes, the next attempt gets `429`. | Two processes would count separately. Redis could share the count. Anyone who knows the email can temporarily block sign-in. |
+| Use a one-time WebSocket ticket. | Next.js gets a ticket from the API. It expires in 30 seconds. FastAPI also checks `Origin`. | Putting a JWT in the URL could expose it in proxy logs. |
+| Send events after the database commits. | One API process can reach all open connections. | With two processes, some clients would miss updates. PostgreSQL `LISTEN/NOTIFY` could pass events between them. |
+| Store embeddings as `real[]` and compare them in Python. | Checking 12 courses is quick. | A pgvector index would help with a larger catalog but needs an extension. |
+| Stream videos through a Next.js Route Handler outside `proxy.ts`. | This avoids the 1 MB Server Action limit and the 10 MB proxy limit. | Keeping files in the database would make backups larger. Multiple hosts would need shared storage. |
 
-### Search threshold
+Admins upload MP4 or WebM files up to 50 MiB by default. The API checks the file signature, writes to a temporary file and gives it a random name in `VIDEO_DIR`. Two API instances must share this directory so either can serve a video uploaded through the other. The player uses HTTP Range to seek. A valid range returns `206` and an invalid one returns `416`.
 
-On the 12 seed courses, `SEARCH_MIN_SCORE=0.25` keeps short queries and drops the unrelated one. These are the best scores from the 512-dimensional mock model.
+## Search
+
+We chose a cutoff of 0.25 for the local mock model after testing these queries on the 12 sample courses. A short search like `beginner` still finds a course.
 
 | Query | Score |
 |---|---:|
@@ -80,13 +87,12 @@ On the 12 seed courses, `SEARCH_MIN_SCORE=0.25` keeps short queries and drops th
 | beginner | 0.258 |
 | paleobotany oceanography volcanology meteorology | 0.115 |
 
-For `gemini-embedding-2` (3,072 dimensions), the three Russian queries in [the demo](DEMO.md) scored 0.655–0.684 on their target courses. Two unrelated queries peaked at 0.508. We chose 0.58 between those groups. A score above the threshold does not guarantee relevance. For example, the broad query “Хранение и обработка данных” returned Scaling Web Backends at 0.583, while “проектирование таблиц и связей между ними” found PostgreSQL at 0.623.
+In live mode we tested `gemini-embedding-2` with 3,072 dimensions. The three [demo searches](DEMO.md#search-examples) scored 0.696, 0.738 and 0.745 on the expected courses. Two unrelated queries scored at most 0.508. We use 0.58 to leave room for other ways of asking the same question.
 
-Each row stores the embedding model and a hash of the title, description and level. Search skips stale rows. Migration 0007 rejects empty vectors. Startup reindexes missing or stale rows, including vectors with the wrong length. A provider outage during indexing leaves saved course data intact. Run `python reindex.py` in the API container after recovery.
+The index stores the model and a hash of each course's title, description and level. Search skips stale vectors. The API updates them on startup and after course edits. If the provider is down, the course still saves. Run `python reindex.py` in the API container once the provider is back.
 
 ## Limits
 
-- Sessions expire after 15 minutes. There is no token refresh or revocation, email verification, password reset or two-factor login.
-- Users can like a course more than once.
-- One API worker serves original MP4 and WebM files from local disk. There are no other uploads, transcoding, cloud storage or CDN.
-- The web app has no payments, email delivery, translations or native mobile client.
+Sessions last 15 minutes by default. Users sign in again when a session expires. There is no token refresh, revocation, email verification, password reset or two-factor login. A user can like a course more than once.
+
+We run one API process and serve the original video files. There is no transcoding, CDN, cloud storage or other file upload. The project has no payments, email delivery, UI translations or native mobile app.

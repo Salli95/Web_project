@@ -1,16 +1,16 @@
-# Video course catalog
+# Course catalog plan
 
-Students choose a course, watch lessons and track progress. Admins publish lessons by uploading a video.
+Guests can browse courses. Students can enroll, watch lessons and see where to continue. Admins add courses and publish lessons by uploading videos.
 
-## Extra features
+## Three extra features
 
-Three features earn one point each (FX-01).
+We chose one feature for each step of studying a course. Each is worth one point under FX-01.
 
-| Feature and purpose | Pages | Routes and access |
+| Feature | Where and why | Access |
 |---|---|---|
-| Save a course for later | `/courses`, `/courses/[id]`, `/favorites` | Students only, own list. `GET /favorites`, `PUT /favorites/{id}`, `DELETE /favorites/{id}`. |
-| Find similar courses | `/courses/[id]` | Anyone can call `GET /courses/{id}/similar?limit=4`. It compares stored vectors and excludes the current course. |
-| Ask a question about a lesson | `/courses/[id]/lessons/[lessonId]` | `GET /lessons/{id}/comments` follows lesson access. Only students with access can `POST` to that route. Authors and admins can `DELETE /comments/{id}`. |
+| Similar courses | On `/courses/[id]`, compare options before enrolling. | Anyone can use `GET /courses/{id}/similar?limit=4`. The current course is excluded. |
+| Favorites | Save a course from the catalog or course page and find it later on `/favorites`. | Students manage their own list with `GET /favorites` and `PUT` or `DELETE /favorites/{id}`. |
+| Lesson comments | Ask a question while watching `/courses/[id]/lessons/[lessonId]`. | Anyone with lesson access can read `GET /lessons/{id}/comments`. Students with access can post there. Authors and admins can use `DELETE /comments/{id}`. |
 
 ## System and data
 
@@ -41,7 +41,9 @@ erDiagram
 
 ## Weekly plan
 
-| Week | Frontend | Backend | Data and security | DevOps and AI |
+See [team roles](TEAM.md) for the requirement IDs.
+
+| Week | Gisg (frontend) | Leylin (backend) | Jackie_JONAS (data and security) | Salli laptop (DevOps and AI) |
 |---|---|---|---|---|
 | 10 | Sign-in forms | API permissions | Passwords and login limits | Access tests |
 | 11 | Catalog and uploads | Course and lesson editing | Migrations and seed data | Docker and CI |
@@ -52,4 +54,4 @@ erDiagram
 
 ## Risks
 
-Stream large uploads to avoid request size limits. Keep the catalog available if the AI provider fails and retry indexing later. Back up the database and videos together before deployment.
+Large uploads can time out, so we stream them and test the proxy limit. If the AI provider fails, students can still use the catalog. We back up PostgreSQL and the videos together so lesson records match the files we restore.

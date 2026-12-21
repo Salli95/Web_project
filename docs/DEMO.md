@@ -1,35 +1,32 @@
 # Seven-minute demo
 
-Use a fresh [local catalog](../README.md) and two browser profiles. Start as a guest in A and sign in as admin in B. Have a new student email and [sample.mp4](../api/seed/sample.mp4) ready.
+Start with a fresh [local setup](../README.md). Open two browser profiles. Leave the first signed out and sign in as admin in the second. Have a new student email and the [sample video](../api/seed/sample.mp4) ready.
 
-| Time | Action | Expected result |
+| Time | What to do | What to expect |
 |---|---|---|
-| 0:00–0:40 | In A, filter by intermediate level, open Modern Frontend and try to enroll. | Four lessons appear, including one preview. Enrollment opens sign-in. |
-| 0:40–1:20 | Register, return to the course and enroll. | The new student can start learning immediately. |
-| 1:20–2:15 | Play lesson 1, seek to 0:03, mark it complete and open `/my-courses`. | Progress is 25%. Continue opens lesson 2. |
-| 2:15–2:55 | Open Modern Frontend in both windows. Wait for both to connect, then like it in A. | The count in B rises without a reload. |
-| 2:55–3:55 | In B, open `/admin/courses`, add a lesson to another course and upload the MP4. | Only the admin sees the draft. After upload, A can see the lesson in the course list. |
-| 3:55–5:15 | In A, open `/assistant`. Request Python recommendations, try the searches below and ask “Where can I learn FastAPI in Python?” | Recommendations exclude Modern Frontend. The answer links to Backend Foundations. |
-| 5:15–6:20 | Save a course, find it in `/favorites` and remove it. Check similar courses. Comment on lesson 1 and delete the comment as admin. | The favorite disappears. Similar courses exclude the current one. The comment disappears after refresh. |
-| 6:20–7:00 | Reopen Modern Frontend in B. In A, cancel enrollment and enroll again. | The count changes twice in B. Lesson 1 stays complete. |
+| 0:00–0:40 | Filter by intermediate level. Open Modern Frontend and click Enroll. | The course has four lessons and one preview. The site asks you to sign in. |
+| 0:40–1:20 | Register as a student and enroll. | You return to the course and can open the first lesson. |
+| 1:20–2:15 | Play the video, skip to 0:03 and mark the lesson complete. Open My courses. | Progress is 25%. Continue opens lesson 2. |
+| 2:15–2:55 | Open the same course in both windows. Like it as the student. | The admin sees the count change without refreshing. |
+| 2:55–3:55 | As admin, add a lesson to another course and upload the sample MP4. | Only the admin sees the draft. After upload, the student can see the lesson in the list. |
+| 3:55–5:15 | As the student, open `/assistant`. Request Python recommendations, try the searches below and ask “Where can I learn FastAPI in Python?” | Recommendations skip enrolled courses. The answer links to Backend Foundations. |
+| 5:15–6:20 | Save a course, open Favorites and remove it. Check similar courses. Leave a lesson comment and delete it as admin. | The saved course disappears. Similar courses exclude the current course. Refresh the lesson to see that the comment is gone. |
+| 6:20–7:00 | Open Modern Frontend in both windows. Cancel enrollment and enroll again. | The count changes twice. Lesson 1 stays complete. |
 
-## Live search
+## Search examples
 
-Use the semantic search field on `/assistant` with an indexed catalog in `AI_MODE=live`. The search on `/courses` matches titles only. These Russian prompts share no words with the English course descriptions. The original English examples are included for comparison.
+Use the search box on `/assistant` with `AI_MODE=live` and an indexed catalog. These queries use different words from the matching titles and descriptions.
 
-| Search | Expected course |
+| Query | First result |
 |---|---|
-| Как развернуть сервис в контейнерах и сохранить данные после перезапуска? | Containers and Production Deployment |
-| Как защищать пароли и предотвращать подделку запросов? | Web Security Essentials |
-| Как отправлять события открытым вкладкам и восстанавливать оборванное соединение? | Real-Time Apps with WebSockets |
-| How can Docker keep data across restarts? | Containers and Production Deployment |
+| SQL | Relational Databases: PostgreSQL |
 | How do I prevent password leaks or forged browser requests? | Web Security Essentials |
 | How can browsers receive instant updates without polling? | Real-Time Apps with WebSockets |
 
-Ask “How do orchids grow during polar nights?” Expect no matching courses and no sources.
+Ask “How do orchids grow during polar nights?” The assistant should say the catalog has no matching courses and show no sources.
 
-## Backup
+## If the network fails
 
-If the provider is offline, use the local `mock` with `React forms`, `FastAPI Python` and `SQLAlchemy Alembic`. For no results, try `paleobotany oceanography volcanology meteorology`.
+Use the local `mock` mode. Try `React forms`, `FastAPI Python` and `SQLAlchemy Alembic`. For an empty result, try `paleobotany oceanography volcanology meteorology`.
 
-If the app is down, show the [catalog](demo/catalog1280.png), [student view](demo/student.png), [lesson](demo/lesson.png), [progress](demo/my.png), [admin panel](demo/admin.png) and [assistant](demo/answer.png).
+If the app is down, show the saved screenshots of the [catalog](demo/catalog1280.png), [course](demo/student.png), [lesson](demo/lesson.png), [progress](demo/my.png), [admin page](demo/admin.png) and [assistant](demo/answer.png).
