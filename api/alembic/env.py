@@ -5,7 +5,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
-import models
+import models  # noqa: F401 - register tables on Base.metadata
 from config import settings
 from db import Base
 
@@ -42,7 +42,6 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=settings.database_url,
         target_metadata=target_metadata,

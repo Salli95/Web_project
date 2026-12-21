@@ -7,3 +7,4 @@ strawberry-graphql[fastapi]==0.341.2
 PyJWT==2.15.1
 pwdlib[argon2]==0.4.2
 httpx==0.28.1
+openai==3.74.1

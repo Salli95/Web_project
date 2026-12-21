@@ -1,126 +1,55 @@
-# Course Catalog
+# Курсор · каталог видеокурсов
 
-A full-stack course catalog web application built for the *Advanced Web Technologies* course. It lets users browse and filter courses, inspect course details, sign in with JWT-backed sessions, and enroll in courses across a Next.js frontend, a FastAPI backend (REST + GraphQL), and a PostgreSQL database.
+[![CI](https://github.com/Salli95/Web_project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Salli95/Web_project/actions/workflows/ci.yml)
 
-> **Current status:** Connected and containerized monorepo baseline from Labs 1–9 (`DEP-01`–`DEP-04`). Video courses, WebSockets, AI features, CI, and `check_all.py` will be added in upcoming stages.
+Гость выбирает курс, студент смотрит уроки, отмечает прогресс, сохраняет избранное и обсуждает материал. Администратор управляет курсами и загружает видео. Счётчики обновляются через WebSocket, помощник подбирает курсы и отвечает со ссылками на каталог.
 
-## Repository Structure
+## Запуск из пустого каталога
 
-```text
-course-catalog-team/
-├── web/                # Next.js 16 (App Router), React 19, TypeScript, Tailwind, shadcn/ui
-│   ├── Dockerfile      # Multi-stage standalone build (node:22-alpine, non-root)
-│   └── .dockerignore
-├── api/                # FastAPI, SQLAlchemy 2.x, Alembic, Strawberry GraphQL, PyJWT, Argon2id
-│   ├── Dockerfile      # Multi-stage build (python:3.13-slim, non-root, /data/videos)
-│   ├── .dockerignore
-│   ├── entrypoint.sh   # Runs migrations, idempotent seed, then uvicorn
-│   └── seed_db.py      # Idempotent startup seeder (preserves existing data)
-├── db/                 # PostgreSQL schema, seed, queries, and Lab 6 experiment scripts
-├── docs/
-│   ├── PROPOSAL.md     # Project proposal (stage 2)
-│   ├── ARCHITECTURE.md # Diagrams, permissions, threat table, and decisions from Labs 1–9
-│   ├── DEMO.md         # 7-minute defense demonstration script
-│   ├── AI_USE.md       # Notes on AI assistant usage
-│   └── TEAM.md         # Team roles and requirement ownership
-├── docker-compose.yml  # db (PostgreSQL 18) + api + web + named volumes
-├── .env.example        # Shared environment variable template (no secrets)
-├── .gitattributes      # Keeps *.sh scripts on LF line endings for Linux containers
-├── .gitignore          # Unified ignore rules (.env, .venv, node_modules, .next, .idea)
-└── README.md
-```
+Нужны Git и Docker с Compose v2. В пустой папке выполните три команды. Точка в первой команде указывает на текущий каталог.
 
-## Quick Start with Docker Compose (Recommended)
-
-Requires **Docker** and **Docker Compose v2**.
-
-```bash
-git clone <REPOSITORY_URL>
+```sh
+git clone https://github.com/Salli95/Web_project.git .
 cp .env.example .env
-# Generate a 256-bit secret key and paste it into .env as SECRET_KEY=...
-python -c "import secrets; print(secrets.token_hex(32))"
 docker compose up --build
 ```
 
-On first start, `api` automatically runs `alembic upgrade head` and idempotent demo seeding (`seed_db.py`), then starts `uvicorn`. Use `docker compose up --build --wait` to wait until all services report healthy.
+Для запуска в фоне замените последнюю команду на `docker compose up --build --wait`. Если работаете с уже загруженной веткой, сохраните свой `.env` и сверьте имена переменных с [.env.example](.env.example). Для локальной проверки этой ветки с чистыми настройками подходит `docker compose --env-file .env.example up --build --wait`. Адрес репозитория выше по умолчанию загружает `main` после слияния PR.
 
-- `docker compose down` followed by `docker compose up` **preserves** database data and the `videos` volume.
-- `docker compose down -v` followed by `docker compose up` **resets** to a clean database seeded with demo data.
+- [Сайт](http://localhost:3000) · [Каталог](http://localhost:3000/courses) · [Вход](http://localhost:3000/login)
+- [Swagger](http://localhost:8000/docs) · [GraphQL](http://localhost:8000/graphql) · [Состояние API](http://localhost:8000/health)
+- [Публичный стенд](https://course-catalog-final.salli95.win) · [Состояние публичного API](https://course-catalog-final.salli95.win/api/health). Порядок выпуска описан в [HANDOFF.md](HANDOFF.md).
 
-> Leaving `SECRET_KEY` empty in `.env` intentionally causes `api` to exit with a validation error (`SEC-10`, `DEP-04`).
+PostgreSQL 18 доступен внутри сети Compose. После его запуска API применяет миграции, заполняет каталог и пересчитывает недостающие векторы. Затем стартует Next.js. В режиме разработки `generate-local` создаёт отдельный случайный ключ в томе `local_keys`. Удаление этого тома завершит действующие сессии. База и видео находятся в `postgres_data` и `videos`. Обычный `docker compose down` сохраняет их.
 
-## Addresses
+## Демо-вход только для локальной разработки
 
-| Service | URL |
-|---------|-----|
-| Frontend (`web`) | http://localhost:3000 |
-| REST API (`api`) | http://localhost:8000 |
-| Health check | http://localhost:8000/health |
-| OpenAPI / Swagger Docs | http://localhost:8000/docs |
-| GraphiQL | http://localhost:8000/graphql |
+| Роль | Email | Пароль |
+|---|---|---|
+| Администратор | admin@example.com | `admin-demo-password` |
+| Студент с прогрессом | aigerim@example.com | `aigerim-demo-pass` |
+| Студент с записями | daniyar@example.com | `daniyar-demo-pass` |
+| Студент | asel@example.com | `asel-demo-password` |
 
-*(PostgreSQL is bound to `127.0.0.1:5432` only — not exposed externally.)*
+Первый запуск создаёт 12 курсов, 8 профилей и 10 уроков с видео. Для всех уроков используется короткий [тестовый ролик](api/seed/sample.mp4). Длительность в программе курса задаёт преподаватель. Сессия по умолчанию действует 15 минут.
 
-## Demo Accounts (Local Only)
+## Проверки
 
-| E-mail | Role | Password |
-|--------|------|----------|
-| `admin@example.com` | `admin` | `admin-demo-password` |
-| `aigerim@example.com` | `student` (student 1) | `aigerim-demo-pass` |
-| `daniyar@example.com` | `student` (student 2) | `daniyar-demo-pass` |
-| `asel@example.com` | `student` (student 3) | `asel-demo-password` |
+Запустите из корня проекта на хосте с Python 3.13, когда три сервиса уже готовы. Понадобятся `ENV=development` и `AI_MODE=mock`.
 
-## Local Development (Without Docker)
-
-Requires **Python 3.13+**, **Node.js 20+**, and **PostgreSQL 16+** (18 recommended).
-
-1. Copy `.env.example` to `.env`, set `SECRET_KEY`, and set `DATABASE_URL` to your local PostgreSQL instance (`localhost:5432`).
-   - Both `api/config.py` and `web/next.config.ts` read from the single root `.env` (`web/next.config.ts` allowlists only `API_URL`, `FRONTEND_ORIGIN`, and `NEXT_PUBLIC_*`).
-2. Create the database and role as `postgres`:
-   ```sql
-   CREATE ROLE catalog_app LOGIN PASSWORD 'change-me';
-   CREATE DATABASE course_catalog OWNER catalog_app;
-   ```
-3. Backend (`api/`):
-   ```bash
-   cd api
-   python -m venv .venv
-   # Windows PowerShell: .\.venv\Scripts\Activate.ps1
-   # Linux/macOS:        source .venv/bin/activate
-   pip install -r requirements.txt
-   alembic upgrade head
-   python seed_db.py
-   fastapi dev main.py
-   ```
-4. Frontend (`web/`):
-   ```bash
-   cd web
-   npm ci
-   npm run dev
-   ```
-
-## Verification Scripts (Labs 1–9)
-
-Run the existing `try_*.py` and scanner scripts from `api/` while PostgreSQL and the API server are running:
-
-```bash
-cd api
-python try_auth.py
-python try_access.py
-python try_graphql.py
-python try_graphql_access.py
-python try_errors.py
-python try_n_plus_1.py
-python scan_routes.py
-python scan_graphql.py
+```sh
+python -m pip install httpx==0.28.1 websockets==17.4
+docker compose exec -T api alembic check
+docker compose exec -T api python -m unittest test_advisor
+python check_all.py
 ```
 
-*A unified root `check_all.py` script and GitHub Actions CI workflow (with badge) will be added in upcoming stages.*
+Скрипт использует переменные процесса `API_URL` (по умолчанию `http://localhost:8000`), `WEB_URL` (`http://localhost:3000`) и `MAX_VIDEO_MB` (50). При изменении лимита задайте то же значение на хосте и в API. Внутреннее имя `http://api:8000` использует сервер Next.js. Скрипт создаёт уникальные профили `check-…@example.test` и удаляет пробные курсы, файлы и записи. Удаления профилей в публичном API нет. Для полностью чистого прогона используйте отдельный проект Compose с новыми томами.
 
-## Documentation
+Успешная проверка завершается строкой `N of N as expected` и кодом 0. [GitHub Actions](.github/workflows/ci.yml) также выполняет Ruff, `npm ci`, линтер и сборку фронтенда. Аудит зависимостей выполняется командами `pip-audit -r api/requirements.txt` в корне и `npm audit --omit=dev` в `web/`.
 
-- [Architecture & Lab 1–9 Notes](docs/ARCHITECTURE.md)
-- [Project Proposal](docs/PROPOSAL.md)
-- [Demo Script](docs/DEMO.md)
-- [Team & Roles](docs/TEAM.md)
-- [AI Use Log](docs/AI_USE.md)
+## Помощник
+
+Режим `mock` работает локально, без внешних вызовов. Примеры запросов — `React forms` и `FastAPI Python`. Для `live` задайте `AI_MODE=live`, `OPENAI_API_KEY`, `OPENAI_MODEL` и `OPENAI_EMBEDDING_MODEL` в серверном окружении и пересоздайте API. Этот режим может расходовать средства провайдера. При смене модели или размерности выполните `docker compose exec -T api python reindex.py`. Отсутствие ключа в `live` оставляет каталог доступным, а обращения к помощнику получают 503.
+
+[Архитектура](docs/ARCHITECTURE.md) · [План](docs/PROPOSAL.md) · [Показ на 7 минут](docs/DEMO.md) · [Команда](docs/TEAM.md) · [Журнал](docs/AI_USE.md)

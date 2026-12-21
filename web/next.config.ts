@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
 
-const ALLOWED_SERVER_KEYS = new Set(["API_URL", "FRONTEND_ORIGIN"]);
+const ALLOWED_SERVER_KEYS = new Set(["API_URL", "FRONTEND_ORIGIN", "MAX_VIDEO_MB"]);
 
 function loadRootEnv(): Record<string, string> {
   const rootEnvPath = path.resolve(process.cwd(), "..", ".env");
@@ -31,7 +31,7 @@ function loadRootEnv(): Record<string, string> {
     }
 
     // Only allowlist frontend-relevant keys; never load API secrets into Next.js.
-    if (key.startsWith("NEXT_PUBLIC_")) {
+    if (key === "NEXT_PUBLIC_API_URL" || key === "NEXT_PUBLIC_WS_URL") {
       const resolved = process.env[key] ?? value;
       process.env[key] = resolved;
       publicEnv[key] = resolved;
@@ -48,6 +48,18 @@ const publicEnv = loadRootEnv();
 const nextConfig: NextConfig = {
   output: "standalone",
   env: publicEnv,
+  poweredByHeader: false,
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ...(process.env.NODE_ENV === "production"
+          ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }] : []),
+      ],
+    }];
+  },
 };
 
 export default nextConfig;

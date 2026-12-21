@@ -1,11 +1,7 @@
 #!/bin/sh
-set -e
-
-echo "Applying database migrations..."
+set -eu
 alembic upgrade head
-
-echo "Running idempotent seed..."
 python seed_db.py
-
-echo "Starting API server..."
-exec uvicorn main:app --host 0.0.0.0 --port 8000
+python reindex.py --startup
+# Access logs include query strings (WS tickets and AI search text).
+exec uvicorn main:app --host 0.0.0.0 --port 8000 --no-access-log --log-level warning --root-path "${UVICORN_ROOT_PATH:-}"
