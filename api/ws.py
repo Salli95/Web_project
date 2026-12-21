@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+import problem
 from auth import CurrentUser
 from config import settings
 from schemas import CamelModel
@@ -127,6 +128,7 @@ def origin_allowed(origin: str | None) -> bool:
     "/ws/ticket",
     response_model=WsTicketOut,
     summary="Issue a single-use 30-second WebSocket ticket",
+    responses=problem.errors(401),
 )
 def issue_ws_ticket(user: CurrentUser):
     return WsTicketOut(ticket=tickets.issue(user.id))

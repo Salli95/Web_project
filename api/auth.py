@@ -8,6 +8,7 @@ from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import problem
 from db import get_db
 from models import User
 from schemas import Token
@@ -34,7 +35,12 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
     return user if user and valid else None
 
 
-@router.post("/login", response_model=Token)
+@router.post(
+    "/login",
+    response_model=Token,
+    summary="Sign in with email and password to obtain a JWT bearer token",
+    responses=problem.errors(401, 429),
+)
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: SessionDep):
     user = authenticate(db, form.username, form.password)
     if user is None:

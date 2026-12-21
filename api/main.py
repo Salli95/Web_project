@@ -16,6 +16,7 @@ from graphql_api import graphql_app
 import ai_routes
 import auth
 import counter
+import extras_routes
 import problem
 import services
 import video_storage
@@ -70,6 +71,7 @@ app.add_middleware(
 SessionDep = Annotated[Session, Depends(get_db)]
 app.include_router(auth.router)
 app.include_router(ai_routes.router)
+app.include_router(extras_routes.router)
 app.include_router(ws.router)
 app.include_router(graphql_app, prefix="/graphql")
 
@@ -99,12 +101,16 @@ def enrollment_details():
     )
 
 
-@app.get("/")
+@app.get("/", summary="API status root")
 def read_root():
     return {"message": "Course Catalog API is running"}
 
 
-@app.get("/health", responses=problem.errors(503))
+@app.get(
+    "/health",
+    summary="Check API and database connectivity",
+    responses=problem.errors(503),
+)
 def health_check(request: Request, db: SessionDep):
     try:
         db.execute(text("SELECT 1"))
@@ -119,7 +125,12 @@ def health_check(request: Request, db: SessionDep):
     return {"status": "ok"}
 
 
-@app.get("/me", response_model=UserOut)
+@app.get(
+    "/me",
+    response_model=UserOut,
+    summary="Return the currently authenticated user profile",
+    responses=problem.errors(401),
+)
 def read_me(user: CurrentUser):
     return user
 
@@ -230,7 +241,13 @@ def like_course(course_id: str, db: SessionDep, _: CurrentUser):
     return detail
 
 
-@app.post("/students", response_model=StudentOut, status_code=201)
+@app.post(
+    "/students",
+    response_model=StudentOut,
+    status_code=201,
+    summary="Create a student record (admin only)",
+    responses=problem.errors(401, 403, 409, 422),
+)
 def create_student(data: StudentIn, db: SessionDep, _: AdminUser):
     return services.create_student(db, data.name, data.email)
 
@@ -283,7 +300,12 @@ def delete_enrollment(
     return Response(status_code=204)
 
 
-@app.get("/enrollments", response_model=list[EnrollmentDetail])
+@app.get(
+    "/enrollments",
+    response_model=list[EnrollmentDetail],
+    summary="List all enrollments (admin only)",
+    responses=problem.errors(401, 403),
+)
 def list_enrollments(db: SessionDep, _: AdminUser):
     return db.execute(enrollment_details()).all()
 
@@ -528,7 +550,11 @@ def get_course_progress(
     return services.get_course_progress(db, course_id, user.student_id)
 
 
-@app.get("/stats/courses", response_model=list[CourseStats])
+@app.get(
+    "/stats/courses",
+    response_model=list[CourseStats],
+    summary="Get enrollment counts per course",
+)
 def course_stats(db: SessionDep):
     enrolled = func.count(Enrollment.id).label("enrolled")
     stmt = (
@@ -540,7 +566,12 @@ def course_stats(db: SessionDep):
     return db.execute(stmt).all()
 
 
-@app.get("/students/{student_id}", response_model=StudentOut, responses=problem.errors(401, 403, 404, 422))
+@app.get(
+    "/students/{student_id}",
+    response_model=StudentOut,
+    summary="Get student details (owner or admin)",
+    responses=problem.errors(401, 403, 404, 422),
+)
 def get_student(student_id: int, db: SessionDep, user: CurrentUser):
     if not can_access_student(user, student_id):
         raise HTTPException(403, "You can access only your own profile")
@@ -550,7 +581,12 @@ def get_student(student_id: int, db: SessionDep, user: CurrentUser):
     return student
 
 
-@app.get("/students/{student_id}/enrollments", response_model=list[EnrollmentDetail], responses=problem.errors(401, 403, 404, 422))
+@app.get(
+    "/students/{student_id}/enrollments",
+    response_model=list[EnrollmentDetail],
+    summary="List enrollments of a student (owner or admin)",
+    responses=problem.errors(401, 403, 404, 422),
+)
 def list_student_enrollments(student_id: int, db: SessionDep, user: CurrentUser):
     if not can_access_student(user, student_id):
         raise HTTPException(403, "You can access only your own enrollments")
