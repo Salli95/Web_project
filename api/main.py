@@ -128,12 +128,12 @@ def get_course(course_id: str, db: SessionDep):
 
 
 @app.post("/courses/{course_id}/like", response_model=CourseOut)
-def like_course(course_id: str, db: SessionDep):
+def like_course(course_id: str, db: SessionDep, _: CurrentUser):
     return services.like_course(db, course_id)
 
 
 @app.post("/students", response_model=StudentOut, status_code=201)
-def create_student(data: StudentIn, db: SessionDep):
+def create_student(data: StudentIn, db: SessionDep, _: AdminUser):
     return services.create_student(db, data.name, data.email)
 
 
@@ -161,17 +161,20 @@ def course_stats(db: SessionDep):
     return db.execute(stmt).all()
 
 
-@app.get("/students/{student_id}", response_model=StudentOut, responses=problem.errors(404, 422))
-def get_student(student_id: int, db: SessionDep):
+@app.get("/students/{student_id}", response_model=StudentOut, responses=problem.errors(401, 403, 404, 422))
+def get_student(student_id: int, db: SessionDep, user: CurrentUser):
+    if not can_access_student(user, student_id):
+        raise HTTPException(403, "You can access only your own profile")
     student = db.get(Student, student_id)
     if student is None:
         raise services.ServiceError("STUDENT_NOT_FOUND", "Student not found")
     return student
 
 
-@app.get("/students/{student_id}/enrollments", response_model=list[EnrollmentDetail], responses=problem.errors(404, 422))
-def list_student_enrollments(student_id: int, db: SessionDep):
-    # Student exists or not
+@app.get("/students/{student_id}/enrollments", response_model=list[EnrollmentDetail], responses=problem.errors(401, 403, 404, 422))
+def list_student_enrollments(student_id: int, db: SessionDep, user: CurrentUser):
+    if not can_access_student(user, student_id):
+        raise HTTPException(403, "You can access only your own enrollments")
     student = db.get(Student, student_id)
     if student is None:
         raise services.ServiceError("STUDENT_NOT_FOUND", "Student not found")

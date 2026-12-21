@@ -9,6 +9,7 @@ from models import Course, Enrollment, Student
 # Constraint name -> (code, message). Names come from naming_convention in db.py.
 CONSTRAINT_ERRORS = {
     "students_email_key": ("EMAIL_TAKEN", "Student with this email already exists"),
+    "courses_pkey": ("COURSE_ID_TAKEN", "Course with this ID already exists"),
     "enrollments_course_id_student_id_key": (
         "ALREADY_ENROLLED",
         "Student is already enrolled in this course",
@@ -21,19 +22,32 @@ CONSTRAINT_ERRORS = {
 class ServiceError(Exception):
     """Expected error: carries a code that REST and GraphQL translate differently."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.headers = headers
 
 
-def commit(db: Session) -> None:
+def commit(
+    db: Session,
+    constraint_overrides: dict[str, tuple[str, str]] | None = None,
+) -> None:
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         constraint_name = getattr(exc.orig.diag, "constraint_name", None)
-        known = CONSTRAINT_ERRORS.get(constraint_name)
+        known = None
+        if constraint_overrides:
+            known = constraint_overrides.get(constraint_name)
+        if known is None:
+            known = CONSTRAINT_ERRORS.get(constraint_name)
         if known is None:
             raise  # a bug in the code, let it be a 500
         raise ServiceError(*known) from exc
