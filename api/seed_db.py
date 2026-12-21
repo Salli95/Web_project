@@ -451,14 +451,21 @@ def _seed_users(db) -> None:
 
 def seed_if_empty() -> None:
     with SessionLocal() as db:
-        # Production gets a starter catalog once, never demo identities or progress.
-        if not settings.is_production or (
-            not db.scalar(select(Course.id).limit(1))
-            and not db.scalar(select(User.id).limit(1))
-        ):
+        # All initial records are committed together. Replaying the seed would
+        # restore cancelled enrollments and lessons the student unmarked.
+        if settings.is_production:
+            initialize = (
+                not db.scalar(select(Course.id).limit(1))
+                and not db.scalar(select(User.id).limit(1))
+            )
+        else:
+            demo_admin = next(email for email, role, *_ in USERS if role == "admin")
+            initialize = db.scalar(select(User.id).where(User.email == demo_admin)) is None
+        if initialize:
             _seed_catalog(db)
             _seed_lessons_and_progress(db)
-        _seed_users(db)
+        if initialize or settings.is_production:
+            _seed_users(db)
         db.commit()
 
 

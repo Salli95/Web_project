@@ -7,15 +7,32 @@ from unittest.mock import Mock, patch
 
 import httpx
 from openai import APITimeoutError
+from sqlalchemy.exc import IntegrityError
 
 import ai_service as ai
 from config import settings
 from db import SessionLocal
+from models import CourseEmbedding
 from service_error import ServiceError
 
 
 def output(payload):
     return SimpleNamespace(usage=None, output_text=json.dumps(payload))
+
+
+class EmbeddingStorageTest(unittest.TestCase):
+    def test_empty_array_rejected_by_database(self):
+        # Never commit changes to the seeded vector, even if the check regresses.
+        with SessionLocal() as db:
+            row = db.get(CourseEmbedding, "modern-frontend")
+            self.assertIsNotNone(row)
+            row.embedding = []
+            with self.assertRaises(IntegrityError) as failure:
+                db.flush()
+            self.assertEqual(
+                failure.exception.orig.diag.constraint_name,
+                "course_embeddings_embedding_nonempty_check",
+            )
 
 
 class AdvisorTest(unittest.TestCase):
