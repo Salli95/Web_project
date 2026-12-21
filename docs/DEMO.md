@@ -1,32 +1,32 @@
-# Сценарий защиты · 7 минут
+# Seven-minute demo
 
-Заранее откройте два независимых профиля браузера. В первом выйдите из аккаунта, во втором войдите как администратор. Подготовьте [sample.mp4](../api/seed/sample.mp4) и новый адрес студента. Показ рассчитан на свежий локальный каталог. В production используйте собственные учётные записи.
+Use a fresh [local catalog](../README.md) and two browser profiles. Start as a guest in A and sign in as admin in B. Have a new student email and [sample.mp4](../api/seed/sample.mp4) ready.
 
-| Время | Что показать | Ожидаемый результат |
+| Time | Action | Expected result |
 |---|---|---|
-| 0:00–0:40 | Гость открывает каталог, выбирает средний уровень и Modern Frontend. Нажимает «Записаться» | Видны четыре урока, один с пометкой превью. Гость попадает на вход |
-| 0:40–1:20 | Зарегистрировать студента, вернуться к курсу и записаться | Повторный ввод пароля не требуется. Доступна кнопка начала обучения |
-| 1:20–2:15 | Запустить первый урок, перемотать на третью секунду, отметить «Пройден». Открыть «Мои курсы» | Прогресс 25%, «Продолжить» открывает второй урок |
-| 2:15–2:55 | В обоих окнах открыть один курс, дождаться «онлайн». Студент ставит лайк | Второе окно показывает новое число без обновления страницы |
-| 2:55–3:55 | Администратор открывает управление уроками, создаёт черновик в отдельном курсе, загружает MP4 | До загрузки урок виден администратору. После неё он появляется в публичном списке |
-| 3:55–5:10 | Войти в помощник, запросить рекомендации по `Python`, выполнить поиск и задать вопрос `FastAPI Python`. Проверить вопрос вне каталога | В рекомендациях нет уже выбранного курса. Источники открывают страницы курсов. Для пустой выдачи нет ссылок |
-| 5:10–6:20 | Сохранить курс в избранное, проверить его в `/favorites`, убрать. Открыть похожие курсы и оставить комментарий к доступному уроку. Удалить его во втором окне под администратором | Список личный, текущего курса среди похожих нет, удалённый комментарий исчезает после обновления |
-| 6:20–7:00 | Отменить запись с подтверждением и записаться снова. Показать итог проверок | Счётчик меняется во втором окне, пройденный урок остаётся отмеченным |
+| 0:00–0:40 | In A, filter by intermediate level, open Modern Frontend and try to enroll. | Four lessons appear, including one preview. Enrollment opens sign-in. |
+| 0:40–1:20 | Register, return to the course and enroll. | The new student can start learning immediately. |
+| 1:20–2:15 | Play lesson 1, seek to 0:03, mark it complete and open `/my-courses`. | Progress is 25%. Continue opens lesson 2. |
+| 2:15–2:55 | Open Modern Frontend in both windows. Wait for both to connect, then like it in A. | The count in B rises without a reload. |
+| 2:55–3:55 | In B, open `/admin/courses`, add a lesson to another course and upload the MP4. | Only the admin sees the draft. After upload, A can see the lesson in the course list. |
+| 3:55–5:15 | In A, open `/assistant`. Request Python recommendations, try the searches below and ask “Where can I learn FastAPI in Python?” | Recommendations exclude Modern Frontend. The answer links to Backend Foundations. |
+| 5:15–6:20 | Save a course, find it in `/favorites` and remove it. Check similar courses. Comment on lesson 1 and delete the comment as admin. | The favorite disappears. Similar courses exclude the current one. The comment disappears after refresh. |
+| 6:20–7:00 | Reopen Modern Frontend in B. In A, cancel enrollment and enroll again. | The count changes twice in B. Lesson 1 stays complete. |
 
-## Поиск без совпадения слов
+## Live search
 
-Для проверки в `live` проиндексируйте каталог выбранной моделью и до защиты подтвердите результаты на фактическом стенде. В английском каталоге запросы сформулированы по-русски.
+Before the demo, check these prompts against the indexed catalog in `AI_MODE=live`.
 
-| Запрос | Ожидаемый курс |
+| Search | Expected course |
 |---|---|
-| Как развернуть сервис в контейнерах и сохранить данные после перезапуска? | Containers and Production Deployment |
-| Как защищать пароли и предотвращать подделку запросов? | Web Security Essentials |
-| Как отправлять события открытым вкладкам и восстанавливать оборванное соединение? | Real-Time Apps with WebSockets |
+| How can Docker keep data across restarts? | Containers and Production Deployment |
+| How do I prevent password leaks or forged browser requests? | Web Security Essentials |
+| How can browsers receive instant updates without polling? | Real-Time Apps with WebSockets |
 
-Вопрос без ответа — «Как выращивать орхидеи в полярную ночь?» Ожидается «В каталоге нет подходящих курсов» и пустой список источников.
+Ask “How do orchids grow during polar nights?” Expect no matching courses and no sources.
 
-## Если нет сети или провайдер недоступен
+## Backup
 
-Используйте локальный `mock`. Он сравнивает слова. Для демонстрации подходят `React forms`, `FastAPI Python` и `SQLAlchemy Alembic`. Проверенный запрос без совпадений — `paleobotany oceanography volcanology meteorology`. При отказе всего стека откройте сохранённые кадры по порядку.
+If the provider is offline, use the local `mock` with `React forms`, `FastAPI Python` and `SQLAlchemy Alembic`. For no results, try `paleobotany oceanography volcanology meteorology`.
 
-[Каталог](demo/catalog1280.png) · [Страница студента](demo/student.png) · [Урок](demo/lesson.png) · [Мои курсы](demo/my.png) · [Администратор](demo/admin.png) · [Ответы в mock](demo/answer.png)
+If the app is down, show the [catalog](demo/catalog1280.png), [student view](demo/student.png), [lesson](demo/lesson.png), [progress](demo/my.png), [admin panel](demo/admin.png) and [assistant](demo/answer.png).
