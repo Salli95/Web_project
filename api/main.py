@@ -13,6 +13,7 @@ from starlette.requests import ClientDisconnect
 
 from graphql_api import graphql_app
 
+import ai_routes
 import auth
 import counter
 import problem
@@ -68,6 +69,7 @@ app.add_middleware(
 
 SessionDep = Annotated[Session, Depends(get_db)]
 app.include_router(auth.router)
+app.include_router(ai_routes.router)
 app.include_router(ws.router)
 app.include_router(graphql_app, prefix="/graphql")
 
