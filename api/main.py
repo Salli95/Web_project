@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,11 +13,15 @@ import counter
 import problem
 import services
 from auth import AdminUser, CurrentUser, can_access_student
+from config import settings
 from db import get_db
 from models import Course, Enrollment, Student
 from schemas import (
+    CourseCreateIn,
+    CourseLevel,
     CourseOut,
     CourseStats,
+    CourseUpdateIn,
     EnrollmentDetail,
     EnrollmentIn,
     EnrollmentOut,
@@ -32,11 +36,11 @@ counter.install(app)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+    allow_origins=settings.frontend_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Range"],
+    expose_headers=["X-Total-Count", "X-SQL-Queries", "Retry-After"],
 )
 
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -94,42 +98,103 @@ def read_me(user: CurrentUser):
     return user
 
 
-@app.get("/courses", response_model=list[CourseOut])
+@app.get(
+    "/courses",
+    response_model=list[CourseOut],
+    summary="List courses with filters, sorting, pagination, and aggregates",
+    responses=problem.errors(422),
+)
 def list_courses(
+    response: Response,
     db: SessionDep,
     is_elective: bool | None = None,
+    level: CourseLevel | None = None,
     sort: Literal["popular", "title"] = "popular",
     q: str | None = None,
     p: dict = Depends(pagination),
 ):
-    stmt = select(Course)
-
-    if q is not None:
-        stmt = stmt.where(Course.title.ilike(f"%{q}%"))
-
-    if is_elective is not None:
-        stmt = stmt.where(Course.is_elective == is_elective)
-
-    if sort == "title":
-        stmt = stmt.order_by(Course.title, Course.id)
-    else:
-        stmt = stmt.order_by(Course.likes.desc(), Course.id)
-
-    stmt = stmt.limit(p["limit"]).offset(p["offset"])
-    return db.scalars(stmt).all()
+    rows, total = services.list_courses(
+        db,
+        is_elective=is_elective,
+        level=level,
+        sort=sort,
+        q=q,
+        offset=p["offset"],
+        limit=p["limit"],
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
-@app.get("/courses/{course_id}", response_model=CourseOut)
+@app.get(
+    "/courses/{course_id}",
+    response_model=CourseOut,
+    summary="Get course details with lesson and enrollment aggregates",
+    responses=problem.errors(404),
+)
 def get_course(course_id: str, db: SessionDep):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
-    return course
+    return services.get_course_detail(db, course_id)
 
 
-@app.post("/courses/{course_id}/like", response_model=CourseOut)
+@app.post(
+    "/courses",
+    response_model=CourseOut,
+    status_code=201,
+    summary="Create a new course (admin only)",
+    responses=problem.errors(401, 403, 409, 422),
+)
+def create_course(data: CourseCreateIn, db: SessionDep, _: AdminUser):
+    return services.create_course(
+        db,
+        course_id=data.id,
+        title=data.title,
+        description=data.description,
+        credits=data.credits,
+        level=data.level,
+        is_elective=data.is_elective,
+    )
+
+
+@app.put(
+    "/courses/{course_id}",
+    response_model=CourseOut,
+    summary="Update course metadata (admin only)",
+    responses=problem.errors(401, 403, 404, 422),
+)
+def update_course(
+    course_id: str, data: CourseUpdateIn, db: SessionDep, _: AdminUser
+):
+    return services.update_course(
+        db,
+        course_id,
+        title=data.title,
+        description=data.description,
+        credits=data.credits,
+        level=data.level,
+        is_elective=data.is_elective,
+    )
+
+
+@app.delete(
+    "/courses/{course_id}",
+    status_code=204,
+    summary="Delete a course without enrollments and remove its lesson videos (admin only)",
+    responses=problem.errors(401, 403, 404, 409),
+)
+def delete_course(course_id: str, db: SessionDep, _: AdminUser):
+    services.delete_course(db, course_id)
+    return Response(status_code=204)
+
+
+@app.post(
+    "/courses/{course_id}/like",
+    response_model=CourseOut,
+    summary="Increment a course like counter",
+    responses=problem.errors(401, 404),
+)
 def like_course(course_id: str, db: SessionDep, _: CurrentUser):
-    return services.like_course(db, course_id)
+    services.like_course(db, course_id)
+    return services.get_course_detail(db, course_id)
 
 
 @app.post("/students", response_model=StudentOut, status_code=201)
@@ -142,6 +207,24 @@ def create_enrollment(data: EnrollmentIn, db: SessionDep, user: CurrentUser):
     if not can_access_student(user, data.student_id):
         raise HTTPException(403, "You can enroll only yourself")
     return services.enroll(db, data.course_id, data.student_id)
+
+
+@app.delete(
+    "/enrollments/{enrollment_id}",
+    status_code=204,
+    summary="Cancel an enrollment (owner or admin)",
+    responses=problem.errors(401, 403, 404),
+)
+def delete_enrollment(
+    enrollment_id: int, db: SessionDep, user: CurrentUser
+):
+    try:
+        services.delete_enrollment(
+            db, enrollment_id, user.role, user.student_id
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    return Response(status_code=204)
 
 
 @app.get("/enrollments", response_model=list[EnrollmentDetail])
