@@ -26,7 +26,7 @@
 
 Передайте значения через окружение проекта Coolify. Убедитесь, что они доступны Compose при сборке и запуске. Не копируйте в проект локальный файл с секретами.
 
-- При сборке web задайте `NEXT_PUBLIC_API_URL=/api` и `NEXT_PUBLIC_WS_URL=wss://course-catalog-final.salli95.win/api/ws`. При смене домена нужна пересборка.
+- При сборке web задайте `NEXT_PUBLIC_API_URL=/api` и `NEXT_PUBLIC_WS_URL=wss://course-catalog-final.salli95.win/api/ws`. При смене домена нужна пересборка. Coolify подключает общий файл окружения к сервисам. В Compose чужие секреты заменены строкой `unused`, так как пустое значение платформа может заполнить повторно.
 - Для API и web задайте `FRONTEND_ORIGIN=https://course-catalog-final.salli95.win`, `ACCESS_TOKEN_MINUTES=15` и `MAX_VIDEO_MB=50`. Сервис web обращается к `http://api:8000`.
 - Для БД задайте `POSTGRES_USER`, `POSTGRES_PASSWORD` и `POSTGRES_DB`. Для API задайте отдельную переменную `DATABASE_URL` с драйвером `postgresql+psycopg` и узлом `db:5432`. Кодируйте спецсимволы пароля в URL.
 - API требует случайный `SECRET_KEY` длиной от 32 символов, отдельные `ADMIN_EMAIL` и `ADMIN_PASSWORD` длиной 15–128 символов. Пароль применяется при создании первого администратора. При следующем старте он не перезаписывается. `ENV=production` и `GRAPHQL_INTROSPECTION=false` заданы в файле выпуска.
