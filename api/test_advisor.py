@@ -93,3 +93,56 @@ class AdvisorTest(unittest.TestCase):
         result = ai.ask_catalog(self.db, "React")
         self.assertEqual(result["sources"], search.return_value)
         search.assert_called_with(self.db, "React", 4)
+
+    def test_gemini_embedding_without_usage_and_custom_base_url(self):
+        emb_sdk = Mock()
+        emb_sdk.embeddings.create.return_value = SimpleNamespace(
+            usage=None,
+            data=[SimpleNamespace(embedding=[0.25] * settings.embedding_dimensions)],
+        )
+        with (
+            patch.object(settings, "gemini_api_key", "gem-key"),
+            patch.object(settings, "gemini_embedding_model", "gemini-embedding-2"),
+            patch.object(settings, "openai_base_url", "https://anymodel.org/v1"),
+            patch.object(ai, "embedding_client", return_value=emb_sdk),
+        ):
+            self.assertEqual(ai.embedding_model(), "gemini-embedding-2")
+            vector = ai.embed("FastAPI")
+            self.assertEqual(len(vector), settings.embedding_dimensions)
+            emb_sdk.embeddings.create.assert_called_once_with(
+                input="FastAPI",
+                model="gemini-embedding-2",
+                dimensions=settings.embedding_dimensions,
+            )
+            self.sdk.responses.create.return_value = output(
+                {
+                    "recommendations": [
+                        {"courseId": "modern-frontend", "reason": "React"}
+                    ]
+                }
+            )
+            ai.recommend_courses(self.db, self.user, "React")
+            sent = self.sdk.responses.create.call_args.kwargs["input"]
+            self.assertGreaterEqual(len(sent), 2)
+            self.assertIn("json", sent[1]["content"].lower())
+
+
+class ClientConfigTest(unittest.TestCase):
+    def test_client_builders_use_configured_base_urls(self):
+        ai.client.cache_clear()
+        ai.embedding_client.cache_clear()
+        self.addCleanup(ai.client.cache_clear)
+        self.addCleanup(ai.embedding_client.cache_clear)
+        with (
+            patch.object(settings, "openai_api_key", "sk-test"),
+            patch.object(settings, "openai_base_url", "https://anymodel.org/v1"),
+            patch.object(settings, "gemini_api_key", "AQ.test"),
+            patch.object(ai, "OpenAI") as openai_cls,
+        ):
+            ai.client()
+            ai.embedding_client()
+            self.assertEqual(openai_cls.call_count, 2)
+            chat_kwargs = openai_cls.call_args_list[0].kwargs
+            emb_kwargs = openai_cls.call_args_list[1].kwargs
+            self.assertEqual(chat_kwargs["base_url"], "https://anymodel.org/v1")
+            self.assertEqual(emb_kwargs["base_url"], ai.GEMINI_OPENAI_BASE_URL)

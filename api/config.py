@@ -33,8 +33,11 @@ class Settings(BaseSettings):
 
     ai_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
+    openai_base_url: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+    gemini_api_key: str = ""
+    gemini_embedding_model: str = ""
     embedding_dimensions: int = Field(default=512, ge=1)
     search_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
 

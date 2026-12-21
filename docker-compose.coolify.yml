@@ -12,6 +12,7 @@ services:
       - DATABASE_URL=unused
       - ADMIN_PASSWORD=unused
       - OPENAI_API_KEY=unused
+      - GEMINI_API_KEY=unused
     volumes:
       - postgres_prod:/var/lib/postgresql
     healthcheck:
@@ -38,8 +39,11 @@ services:
       - MAX_VIDEO_MB
       - AI_MODE
       - OPENAI_API_KEY
+      - OPENAI_BASE_URL
       - OPENAI_MODEL
       - OPENAI_EMBEDDING_MODEL
+      - GEMINI_API_KEY
+      - GEMINI_EMBEDDING_MODEL
       - EMBEDDING_DIMENSIONS
       - SEARCH_MIN_SCORE
     expose: ["8000"]
@@ -67,6 +71,7 @@ services:
       - DATABASE_URL=unused
       - ADMIN_PASSWORD=unused
       - OPENAI_API_KEY=unused
+      - GEMINI_API_KEY=unused
       - SECRET_KEY=unused
       - API_URL=http://api:8000
       - FRONTEND_ORIGIN

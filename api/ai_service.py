@@ -20,6 +20,7 @@ from service_error import ServiceError
 
 PROMPTS = Path(__file__).with_name("prompts")
 EMPTY = "В каталоге нет подходящих курсов"
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 class Item(BaseModel):
@@ -49,7 +50,26 @@ def unavailable() -> ServiceError:
 def client() -> OpenAI:
     if not settings.openai_api_key.strip():
         raise unavailable()
-    return OpenAI(api_key=settings.openai_api_key, timeout=18, max_retries=0)
+    base_url = settings.openai_base_url.strip() or None
+    return OpenAI(
+        api_key=settings.openai_api_key.strip(),
+        base_url=base_url,
+        timeout=18,
+        max_retries=0,
+    )
+
+
+@lru_cache(maxsize=1)
+def embedding_client() -> OpenAI:
+    gemini_key = settings.gemini_api_key.strip()
+    if gemini_key:
+        return OpenAI(
+            api_key=gemini_key,
+            base_url=GEMINI_OPENAI_BASE_URL,
+            timeout=18,
+            max_retries=0,
+        )
+    return client()
 
 
 def metadata() -> dict:
@@ -60,9 +80,11 @@ def metadata() -> dict:
 
 
 def embedding_model() -> str:
-    return (
-        settings.openai_embedding_model if settings.ai_mode == "live" else "mock-bow-v1"
-    )
+    if settings.ai_mode != "live":
+        return "mock-bow-v1"
+    if settings.gemini_api_key.strip():
+        return settings.gemini_embedding_model.strip() or "gemini-embedding-2"
+    return settings.openai_embedding_model
 
 
 def report(model: str, start: float, tokens: int) -> None:
@@ -92,12 +114,12 @@ def embed(text: str) -> list[float]:
     try:
         if settings.ai_mode == "mock":
             return bag(text)
-        result = client().embeddings.create(
+        result = embedding_client().embeddings.create(
             input=text,
             model=embedding_model(),
             dimensions=settings.embedding_dimensions,
         )
-        tokens = result.usage.total_tokens
+        tokens = result.usage.total_tokens if result.usage else 0
         vector = result.data[0].embedding
         if len(vector) != settings.embedding_dimensions or not all(
             map(math.isfinite, vector)
@@ -181,15 +203,19 @@ def public(course: Course) -> dict:
 
 def generate(prompt: str, data: dict, validate):
     instructions = (PROMPTS / prompt).read_text(encoding="utf8")
+    messages = [{"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+    if settings.openai_base_url.strip():
+        # OpenAI-compatible gateways often require the word "json" inside input messages.
+        messages.append(
+            {"role": "developer", "content": "Respond with valid JSON only."}
+        )
     for _ in range(2):
         start, tokens = monotonic(), 0
         try:
             response = client().responses.create(
                 model=settings.openai_model,
                 instructions=instructions,
-                input=[
-                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)}
-                ],
+                input=messages,
                 text={"format": {"type": "json_object"}},
                 max_output_tokens=900,
                 store=False,
