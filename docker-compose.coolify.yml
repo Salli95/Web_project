@@ -8,7 +8,7 @@ services:
       - POSTGRES_PASSWORD
       - POSTGRES_DB
     volumes:
-      - postgres_data:/var/lib/postgresql
+      - postgres_prod:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -38,7 +38,7 @@ services:
       - SEARCH_MIN_SCORE
     expose: ["8000"]
     volumes:
-      - videos:/data/videos
+      - videos_prod:/data/videos
     depends_on:
       db:
         condition: service_healthy
@@ -72,5 +72,5 @@ services:
       retries: 15
 
 volumes:
-  postgres_data:
-  videos:
+  postgres_prod:
+  videos_prod:
