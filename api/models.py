@@ -223,7 +223,7 @@ class CourseEmbedding(Base):
     __tablename__ = "course_embeddings"
     __table_args__ = (
         CheckConstraint(
-            "array_length(embedding, 1) > 0", name="embedding_nonempty"
+            "cardinality(embedding) > 0", name="embedding_nonempty"
         ),
     )
 

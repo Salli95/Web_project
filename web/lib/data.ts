@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { api, ApiError, request } from "./api";
+import { allPages, api, ApiError, request } from "./api";
 import { currentUser, pageData, verifySession } from "./dal";
 import { courseUrl, validSlug, levels, type Course, type Lesson, type Progress, type Enrollment, type MyCourse } from "./courses";
 import { notFound } from "next/navigation";
@@ -32,7 +32,7 @@ export const getCourse = cache(async (id: string) => {
   if (!validSlug(id)) notFound();
   const course = await pageData(api<Course>(courseUrl(id), {}, false), courseUrl(id));
   if (course.enrolledCount == null) {
-    const stats = await api<{ courseId: string; enrolled: number }[]>("/stats/courses", {}, false);
+    const stats = await allPages<{ courseId: string; enrolled: number }>("/stats/courses", false);
     course.enrolledCount = stats.find(x => x.courseId === id)?.enrolled ?? 0;
   }
   return course;
@@ -41,7 +41,7 @@ export const getCourse = cache(async (id: string) => {
 export async function favorites() {
   const user = await currentUser();
   if (user?.role !== "student") return [];
-  return api<Course[]>("/favorites");
+  return allPages<Course>("/favorites");
 }
 
 // During the team rollout, an absent optional endpoint must not hide the course.
@@ -60,8 +60,8 @@ export async function classroom(id: string, lesson?: number) {
   const student = user?.role === "student" && user.studentId;
   const [course, lessons, records] = await pageData(Promise.all([
     getCourse(id),
-    optional(api<Lesson[]>(courseUrl(id) + "/lessons", {}, !!user), []),
-    student ? api<Enrollment[]>("/students/" + student + "/enrollments") : [],
+    optional(allPages<Lesson>(courseUrl(id) + "/lessons", !!user), []),
+    student ? allPages<Enrollment>("/students/" + student + "/enrollments") : [],
   ]), next);
   const enrollment = records.find(e => e.courseId === id);
   const progress = enrollment ? await pageData(optional(api<Progress>(courseUrl(id) + "/progress"), null), next) : null;
@@ -89,7 +89,7 @@ export async function myCourses(studentId: number) {
   // accessible during rollout, but never substitute data for an access denial.
   if (result.errors?.some(e => /Cannot query field "(progress|lessonsCount|durationSeconds)"/.test(e.message))) {
     type Legacy = Enrollment & { courseTitle: string; enrolledAt: string };
-    const records = await api<Legacy[]>("/students/" + studentId + "/enrollments");
+    const records = await allPages<Legacy>("/students/" + studentId + "/enrollments");
     return records.map(row => ({
       ...row, course: { id: row.courseId, title: row.courseTitle }, progress: null,
     }));

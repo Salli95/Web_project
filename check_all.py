@@ -176,6 +176,8 @@ def matrix():
                 groups.append(len(lessons))
     check(len(groups) >= 3 and sum(groups) >= 9, "FR-08 published lessons", groups)
     request("GET", "/stats/courses")
+    request("GET", "/stats/courses?page_size=101", 422)
+    request("GET", "/courses/modern-frontend/lessons?page=0", 422)
 
 
 def address():
@@ -260,7 +262,8 @@ def frontend():
     check(
         r.is_redirect
         and urlsplit(r.headers["location"]).path == "/login"
-        and "next=" in r.headers["location"],
+        and "next=" in r.headers["location"]
+        and "expired=1" in r.headers["location"],
         "FR-04 guest redirect",
         r.status_code,
     )
@@ -275,9 +278,9 @@ def frontend():
     url = WEB + "/web-api/lessons/1/video"
     for origin in [None, EVIL]:
         r = client.put(url, headers={"Origin": origin} if origin else {}, content=MP4)
-        check(r.status_code == 403, "SEC-07 reject origin", r.status_code)
+        check(r.status_code == 403 and r.json().get("type"), "SEC-07 reject origin", r.status_code)
     r = client.get(url)
-    check(r.status_code == 401, "VID-04 unauthenticated proxy", r.status_code)
+    check(r.status_code == 401 and r.json().get("type"), "VID-04 unauthenticated proxy", r.status_code)
 
 
 def graph(query, token=None, denied=False):
@@ -315,11 +318,39 @@ def permissions(admin, user, other, sid):
             request("GET", path, 200, actor)
     request("GET", "/enrollments", 403, user)
     request("GET", "/enrollments", 200, admin)
+    request("GET", "/enrollments?page_size=101", 422, admin)
+    request("GET", f"/students/{sid}/enrollments?page=0", 422, user)
+    request("GET", "/favorites?page_size=0", 422, user)
     request("GET", "/students/0", 404, admin, slug="student-not-found")
     person = {"name": "QA Student", "email": address()}
     request("POST", "/students", 403, user, json=person)
     request("POST", "/students", 201, admin, json=person)
     request("POST", "/students", 409, admin, json=person, slug="email-taken")
+    request("POST", "/students", 422, admin, json={**person, "email": "invalid-email"})
+    create = (
+        'mutation{createStudent(input:{name:"QA Student",email:"%s"})'
+        '{student{id email} userErrors{code}}}'
+    )
+    mail = address()
+    for actor in [None, user]:
+        graph(create % mail, actor, denied=True)
+    bad, _ = graph(create % "invalid-email", admin)
+    check(
+        bad["createStudent"]["student"] is None
+        and bad["createStudent"]["userErrors"] == [{"code": "INVALID_EMAIL"}],
+        "API-04 GraphQL rejects invalid email",
+        bad["createStudent"]["userErrors"],
+    )
+    created, _ = graph(create % mail.upper(), admin)
+    student_id = created["createStudent"]["student"]["id"]
+    profile = request("GET", f"/students/{student_id}", 200, admin).json()
+    check(profile["email"] == mail, "API-04 GraphQL to REST round trip", student_id)
+    duplicate, _ = graph(create % mail, admin)
+    check(
+        duplicate["createStudent"]["userErrors"] == [{"code": "EMAIL_TAKEN"}],
+        "API-04 GraphQL duplicate email",
+        duplicate["createStudent"]["userErrors"],
+    )
     graph(
         '{course(id:"%s"){enrolledCount lessonsCount durationSeconds lessons{id title}}}'
         % COURSE
@@ -487,6 +518,7 @@ def video_tests(admin, user, other):
     data = request("GET", f"/courses/{COURSE}/progress", token=other).json()
     check(data["totalLessons"] == 0, "VID-05 not enrolled", data["totalLessons"])
     comments = lesson_path + "/comments"
+    request("GET", comments + "?page_size=101", 422, user)
     request("GET", comments, 403, other)
     request("POST", comments, 403, other, json={"text": "closed"})
     request("POST", comments, 422, user, json={"text": "x" * 1001})
@@ -745,6 +777,16 @@ def run():
                 )
             five = my_courses(user, sid, 5)
             check(one == five, "API-05 constant SQL", (one, five))
+            for url, actor in [("/enrollments", admin), (f"/students/{sid}/enrollments", user)]:
+                pages = [
+                    request("GET", f"{url}?page={page}&page_size=1", 200, actor).json()
+                    for page in (1, 2)
+                ]
+                check(
+                    all(len(batch) == 1 for batch in pages) and pages[0][0]["id"] < pages[1][0]["id"],
+                    "API-02 stable enrollment pages",
+                    [len(batch) for batch in pages],
+                )
             request("GET", "/favorites", 403, admin)
             for _ in range(2):
                 request("PUT", "/favorites/" + COURSE, 204, user)

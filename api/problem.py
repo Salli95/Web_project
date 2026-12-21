@@ -37,6 +37,7 @@ PROBLEMS = {
         "Unsupported video format",
     ),
     "INVALID_NAME": (422, "invalid-name", "Invalid name"),
+    "INVALID_EMAIL": (422, "invalid-email", "Invalid email"),
     "RATE_LIMITED": (429, "rate-limited", "Too many requests"),
     "AI_BAD_RESPONSE": (502, "ai-bad-response", "Invalid AI response"),
     "AI_UNAVAILABLE": (503, "ai-unavailable", "AI service unavailable"),
@@ -99,6 +100,10 @@ def install(app: FastAPI) -> None:
         status, slug, title = PROBLEMS[exc.code]
         if status == 429:
             log_security_event(status, "rate_limited", user_id=getattr(request.state, "user_id", None), path=request.url.path)
+        extra = {}
+        if status == 422:
+            field = "email" if exc.code == "INVALID_EMAIL" else "name"
+            extra["errors"] = [{"field": field, "message": exc.message}]
         return problem(
             request,
             status,
@@ -106,7 +111,7 @@ def install(app: FastAPI) -> None:
             detail=exc.message,
             type=BASE + slug,
             headers=exc.headers,
-            **({"errors": [{"field": "name", "message": exc.message}]} if status == 422 else {}),
+            **extra,
         )
 
     @app.exception_handler(StarletteHTTPException)

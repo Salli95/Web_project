@@ -13,7 +13,7 @@ const modes = {
   ask: { icon: MessageSquare, name: "Вопрос по каталогу", label: "Ваш вопрос", button: "Спросить",
     hint: "С какого курса начать изучение Python?" },
   search: { icon: Search, name: "Поиск по смыслу", label: "Тема или задача", button: "Найти курсы",
-    hint: "Хранение и обработка данных" },
+    hint: "Проектирование таблиц и связей между ними" },
 };
 
 export function Advisor({ mode }: { mode: Mode }) {

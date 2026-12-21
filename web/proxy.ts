@@ -8,7 +8,7 @@ export function proxy(req: NextRequest) {
   const origin = new URL(protocol + "//" + (req.headers.get("host") || req.nextUrl.host)).origin;
   const protectedPage = /^\/(my-courses|admin|account|assistant|favorites)(\/|$)|^\/courses\/[^/]+\/lessons\//.test(pathname);
   if (req.method === "GET" && protectedPage && !req.cookies.has("session")) {
-    return NextResponse.redirect(new URL(loginUrl(pathname + search, req.cookies.has("had-session")), origin));
+    return NextResponse.redirect(new URL(loginUrl(pathname + search, true), origin));
   }
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const dev = process.env.NODE_ENV === "development";

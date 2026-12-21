@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { classroom, optional } from "@/lib/data";
-import { api } from "@/lib/api";
+import { allPages, api } from "@/lib/api";
 import { pageData } from "@/lib/dal";
 import { courseUrl, type Lesson, type Comment } from "@/lib/courses";
 import { LessonPlayer } from "@/components/LessonPlayer";
@@ -25,7 +25,7 @@ export default async function LessonPage({ params }: { params: Promise<{id: stri
       <EnrollForm id={id} path={path}/></section></>;
   }
   const [lesson, comments] = await pageData(Promise.all([
-    api<Lesson>("/lessons/" + key), optional(api<Comment[]>("/lessons/" + key + "/comments"), null),
+    api<Lesson>("/lessons/" + key), optional(allPages<Comment>("/lessons/" + key + "/comments"), null),
   ]), path);
   if (lesson.courseId && lesson.courseId !== id) notFound();
   const prev = lessons[index-1], next = lessons[index+1];
