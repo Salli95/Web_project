@@ -114,3 +114,81 @@ class UserOut(CamelModel):
     email: EmailStr
     role: str
     student_id: int | None
+
+
+class LessonCreateIn(StrictCamelModel):
+    title: str = Field(min_length=3, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    duration_seconds: int = Field(ge=1, le=21600)
+    position: int | None = Field(default=None, ge=1)
+    is_preview: bool = False
+
+    @field_validator("title")
+    @classmethod
+    def strip_and_validate_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not 3 <= len(cleaned) <= 120:
+            raise ValueError("Title must be between 3 and 120 characters")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        return value.strip()
+
+
+class LessonUpdateIn(StrictCamelModel):
+    title: str = Field(min_length=3, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    duration_seconds: int = Field(ge=1, le=21600)
+    position: int = Field(ge=1)
+    is_preview: bool = False
+
+    @field_validator("title")
+    @classmethod
+    def strip_and_validate_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not 3 <= len(cleaned) <= 120:
+            raise ValueError("Title must be between 3 and 120 characters")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        return value.strip()
+
+
+class LessonPublicOut(CamelModel):
+    id: int
+    position: int
+    title: str
+    duration_seconds: int
+    is_preview: bool
+
+
+class LessonAdminOut(LessonPublicOut):
+    course_id: str
+    description: str
+    has_video: bool
+    video_type: str | None = None
+    video_size: int | None = None
+
+
+class LessonDetailOut(LessonPublicOut):
+    course_id: str
+    description: str
+    has_video: bool
+    video_type: str | None = None
+    video_size: int | None = None
+
+
+class ProgressUpdateIn(StrictCamelModel):
+    completed: bool
+
+
+class CourseProgressOut(CamelModel):
+    completed_lesson_ids: list[int]
+    completed_lessons: int
+    total_lessons: int
+    percent: int
+    next_lesson_id: int | None

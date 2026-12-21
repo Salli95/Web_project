@@ -3,10 +3,11 @@
 import logging
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Course, Enrollment, Lesson, Student
+from models import Course, Enrollment, Lesson, LessonProgress, Student
 from video_storage import delete_video_file
 
 logger = logging.getLogger("course_catalog.services")
@@ -273,6 +274,233 @@ def count_course_enrollments(db: Session, course_id: str) -> int:
         )
         or 0
     )
+
+
+def serialize_lesson_admin(lesson: Lesson) -> dict:
+    """Serialize a lesson for admin/detail responses without exposing video_key."""
+    return {
+        "id": lesson.id,
+        "course_id": lesson.course_id,
+        "position": lesson.position,
+        "title": lesson.title,
+        "description": lesson.description,
+        "duration_seconds": lesson.duration_seconds,
+        "is_preview": lesson.is_preview,
+        "has_video": lesson.video_key is not None,
+        "video_type": lesson.video_type,
+        "video_size": lesson.video_size,
+    }
+
+
+def serialize_lesson_public(lesson: Lesson) -> dict:
+    return {
+        "id": lesson.id,
+        "position": lesson.position,
+        "title": lesson.title,
+        "duration_seconds": lesson.duration_seconds,
+        "is_preview": lesson.is_preview,
+    }
+
+
+def is_enrolled(db: Session, course_id: str, student_id: int | None) -> bool:
+    if student_id is None:
+        return False
+    exists = db.scalar(
+        select(Enrollment.id).where(
+            Enrollment.course_id == course_id,
+            Enrollment.student_id == student_id,
+        )
+    )
+    return exists is not None
+
+
+def list_course_lessons(
+    db: Session, course_id: str, *, is_admin: bool
+) -> list[dict]:
+    if db.get(Course, course_id) is None:
+        raise ServiceError("COURSE_NOT_FOUND", "Course not found")
+    stmt = (
+        select(Lesson)
+        .where(Lesson.course_id == course_id)
+        .order_by(Lesson.position, Lesson.id)
+    )
+    if not is_admin:
+        stmt = stmt.where(Lesson.video_key.is_not(None))
+    lessons = db.scalars(stmt).all()
+    if is_admin:
+        return [serialize_lesson_admin(lesson) for lesson in lessons]
+    return [serialize_lesson_public(lesson) for lesson in lessons]
+
+
+def create_lesson(
+    db: Session,
+    course_id: str,
+    *,
+    title: str,
+    description: str,
+    duration_seconds: int,
+    position: int | None,
+    is_preview: bool,
+) -> dict:
+    if db.get(Course, course_id) is None:
+        raise ServiceError("COURSE_NOT_FOUND", "Course not found")
+    if position is None:
+        max_pos = db.scalar(
+            select(func.coalesce(func.max(Lesson.position), 0)).where(
+                Lesson.course_id == course_id
+            )
+        )
+        position = int(max_pos or 0) + 1
+    lesson = Lesson(
+        course_id=course_id,
+        position=position,
+        title=title,
+        description=description,
+        duration_seconds=duration_seconds,
+        is_preview=is_preview,
+    )
+    db.add(lesson)
+    commit(db)
+    db.refresh(lesson)
+    return serialize_lesson_admin(lesson)
+
+
+def get_lesson_for_actor(
+    db: Session,
+    lesson_id: int,
+    *,
+    role: str,
+    student_id: int | None,
+) -> Lesson:
+    """Enforce draft hiding (404) and lesson access rules (403) from Table 5.1."""
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    if role == "admin":
+        return lesson
+    if lesson.video_key is None:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    if lesson.is_preview or is_enrolled(db, lesson.course_id, student_id):
+        return lesson
+    raise PermissionError("Enroll in this course to access this lesson")
+
+
+def update_lesson(
+    db: Session,
+    lesson_id: int,
+    *,
+    title: str,
+    description: str,
+    duration_seconds: int,
+    position: int,
+    is_preview: bool,
+) -> dict:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    lesson.title = title
+    lesson.description = description
+    lesson.duration_seconds = duration_seconds
+    lesson.position = position
+    lesson.is_preview = is_preview
+    commit(db)
+    db.refresh(lesson)
+    return serialize_lesson_admin(lesson)
+
+
+def delete_lesson(db: Session, lesson_id: int) -> None:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    video_key = lesson.video_key
+    db.delete(lesson)
+    commit(db)
+    delete_video_file(video_key)
+
+
+def compute_progress(
+    published_lesson_ids: list[int], completed_set: set[int]
+) -> dict:
+    completed_ids = [lid for lid in published_lesson_ids if lid in completed_set]
+    total = len(published_lesson_ids)
+    completed = len(completed_ids)
+    percent = (completed * 100) // total if total > 0 else 0
+    next_lesson_id = next(
+        (lid for lid in published_lesson_ids if lid not in completed_set), None
+    )
+    return {
+        "completed_lesson_ids": completed_ids,
+        "completed_lessons": completed,
+        "total_lessons": total,
+        "percent": percent,
+        "next_lesson_id": next_lesson_id,
+    }
+
+
+def get_course_progress(
+    db: Session, course_id: str, student_id: int | None
+) -> dict:
+    if db.get(Course, course_id) is None:
+        raise ServiceError("COURSE_NOT_FOUND", "Course not found")
+    if not is_enrolled(db, course_id, student_id):
+        return {
+            "completed_lesson_ids": [],
+            "completed_lessons": 0,
+            "total_lessons": 0,
+            "percent": 0,
+            "next_lesson_id": None,
+        }
+    published_ids = list(
+        db.scalars(
+            select(Lesson.id)
+            .where(Lesson.course_id == course_id, Lesson.video_key.is_not(None))
+            .order_by(Lesson.position, Lesson.id)
+        ).all()
+    )
+    if not published_ids:
+        return compute_progress([], set())
+    completed_ids = set(
+        db.scalars(
+            select(LessonProgress.lesson_id).where(
+                LessonProgress.student_id == student_id,
+                LessonProgress.lesson_id.in_(published_ids),
+            )
+        ).all()
+    )
+    return compute_progress(published_ids, completed_ids)
+
+
+def set_lesson_progress(
+    db: Session,
+    lesson_id: int,
+    *,
+    role: str,
+    student_id: int | None,
+    completed: bool,
+) -> dict:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None or lesson.video_key is None:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    if role == "admin" or student_id is None:
+        raise PermissionError("Only enrolled students can mark lessons completed")
+    if not is_enrolled(db, lesson.course_id, student_id):
+        raise PermissionError("Only enrolled students can mark lessons completed")
+
+    if completed:
+        stmt = (
+            pg_insert(LessonProgress)
+            .values(student_id=student_id, lesson_id=lesson_id)
+            .on_conflict_do_nothing(
+                index_elements=["student_id", "lesson_id"]
+            )
+        )
+        db.execute(stmt)
+    else:
+        row = db.get(LessonProgress, (student_id, lesson_id))
+        if row is not None:
+            db.delete(row)
+    commit(db)
+    return get_course_progress(db, lesson.course_id, student_id)
 
 
 def create_student(db: Session, name: str, email: str) -> Student:

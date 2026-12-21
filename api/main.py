@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ import auth
 import counter
 import problem
 import services
-from auth import AdminUser, CurrentUser, can_access_student
+from auth import AdminUser, CurrentUser, OptionalUser, can_access_student
 from config import settings
 from db import get_db
 from models import Course, Enrollment, Student
@@ -20,11 +21,18 @@ from schemas import (
     CourseCreateIn,
     CourseLevel,
     CourseOut,
+    CourseProgressOut,
     CourseStats,
     CourseUpdateIn,
     EnrollmentDetail,
     EnrollmentIn,
     EnrollmentOut,
+    LessonAdminOut,
+    LessonCreateIn,
+    LessonDetailOut,
+    LessonPublicOut,
+    LessonUpdateIn,
+    ProgressUpdateIn,
     StudentIn,
     StudentOut,
     UserOut,
@@ -230,6 +238,128 @@ def delete_enrollment(
 @app.get("/enrollments", response_model=list[EnrollmentDetail])
 def list_enrollments(db: SessionDep, _: AdminUser):
     return db.execute(enrollment_details()).all()
+
+
+@app.get(
+    "/courses/{course_id}/lessons",
+    response_model=list[LessonAdminOut | LessonPublicOut],
+    summary="List lessons of a course (public view hides drafts and file metadata)",
+    responses=problem.errors(404),
+)
+def list_course_lessons(
+    course_id: str, db: SessionDep, user: OptionalUser
+):
+    is_admin = user is not None and user.role == "admin"
+    items = services.list_course_lessons(db, course_id, is_admin=is_admin)
+    model = LessonAdminOut if is_admin else LessonPublicOut
+    payload = [
+        model.model_validate(item).model_dump(by_alias=True) for item in items
+    ]
+    return JSONResponse(content=payload)
+
+
+@app.post(
+    "/courses/{course_id}/lessons",
+    response_model=LessonAdminOut,
+    status_code=201,
+    summary="Create a draft lesson for a course (admin only)",
+    responses=problem.errors(401, 403, 404, 422),
+)
+def create_lesson(
+    course_id: str, data: LessonCreateIn, db: SessionDep, _: AdminUser
+):
+    return services.create_lesson(
+        db,
+        course_id,
+        title=data.title,
+        description=data.description,
+        duration_seconds=data.duration_seconds,
+        position=data.position,
+        is_preview=data.is_preview,
+    )
+
+
+@app.get(
+    "/lessons/{lesson_id}",
+    response_model=LessonDetailOut,
+    summary="Get lesson details (enrolled, admin, or signed-in for preview lessons)",
+    responses=problem.errors(401, 403, 404),
+)
+def get_lesson(lesson_id: int, db: SessionDep, user: CurrentUser):
+    try:
+        lesson = services.get_lesson_for_actor(
+            db, lesson_id, role=user.role, student_id=user.student_id
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    return services.serialize_lesson_admin(lesson)
+
+
+@app.put(
+    "/lessons/{lesson_id}",
+    response_model=LessonAdminOut,
+    summary="Update lesson metadata (admin only)",
+    responses=problem.errors(401, 403, 404, 422),
+)
+def update_lesson(
+    lesson_id: int, data: LessonUpdateIn, db: SessionDep, _: AdminUser
+):
+    return services.update_lesson(
+        db,
+        lesson_id,
+        title=data.title,
+        description=data.description,
+        duration_seconds=data.duration_seconds,
+        position=data.position,
+        is_preview=data.is_preview,
+    )
+
+
+@app.delete(
+    "/lessons/{lesson_id}",
+    status_code=204,
+    summary="Delete a lesson, its progress, and its video file (admin only)",
+    responses=problem.errors(401, 403, 404),
+)
+def delete_lesson(lesson_id: int, db: SessionDep, _: AdminUser):
+    services.delete_lesson(db, lesson_id)
+    return Response(status_code=204)
+
+
+@app.put(
+    "/lessons/{lesson_id}/progress",
+    response_model=CourseProgressOut,
+    summary="Mark or unmark a lesson as completed (enrolled students only)",
+    responses=problem.errors(401, 403, 404, 422),
+)
+def update_lesson_progress(
+    lesson_id: int,
+    data: ProgressUpdateIn,
+    db: SessionDep,
+    user: CurrentUser,
+):
+    try:
+        return services.set_lesson_progress(
+            db,
+            lesson_id,
+            role=user.role,
+            student_id=user.student_id,
+            completed=data.completed,
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+
+
+@app.get(
+    "/courses/{course_id}/progress",
+    response_model=CourseProgressOut,
+    summary="Get the signed-in user's progress for a course",
+    responses=problem.errors(401, 404),
+)
+def get_course_progress(
+    course_id: str, db: SessionDep, user: CurrentUser
+):
+    return services.get_course_progress(db, course_id, user.student_id)
 
 
 @app.get("/stats/courses", response_model=list[CourseStats])
