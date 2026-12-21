@@ -1,11 +1,10 @@
 """Service functions for extra features: favorites, similar courses, lesson comments (FX-01, FX-02)."""
 
-import math
-
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from ai_service import cosine, current, embedding_model
 from models import Course, CourseEmbedding, Favorite, LessonComment, Student
 import services
 from services import ServiceError, commit
@@ -40,39 +39,33 @@ def remove_favorite(db: Session, student_id: int, course_id: str) -> None:
         commit(db)
 
 
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    if not a or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(y * y for y in b))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
 def find_similar_courses(db: Session, course_id: str, limit: int = 4) -> list[dict]:
     """Rank other courses by embedding cosine similarity without calling OpenAI."""
-    if db.get(Course, course_id) is None:
+    course = db.get(Course, course_id)
+    if course is None:
         raise ServiceError("COURSE_NOT_FOUND", "Course not found")
     target = db.get(CourseEmbedding, course_id)
-    if target is None or not target.embedding:
+    if not current(course, target):
         return []
 
     rows = db.execute(
-        select(CourseEmbedding.course_id, Course.title, CourseEmbedding.embedding)
+        select(Course, CourseEmbedding)
         .join(Course, Course.id == CourseEmbedding.course_id)
-        .where(CourseEmbedding.course_id != course_id)
+        .where(
+            CourseEmbedding.course_id != course_id,
+            CourseEmbedding.model == embedding_model(),
+        )
     ).all()
 
     scored = [
         {
-            "course_id": cid,
-            "id": cid,
-            "title": title,
-            "score": round(_cosine_similarity(target.embedding, emb), 4),
+            "course_id": candidate.id,
+            "id": candidate.id,
+            "title": candidate.title,
+            "score": round(cosine(target.embedding, row.embedding), 4),
         }
-        for cid, title, emb in rows
+        for candidate, row in rows
+        if current(candidate, row)
     ]
     scored.sort(key=lambda item: (-item["score"], item["course_id"]))
     return scored[:limit]
@@ -85,21 +78,23 @@ def list_lesson_comments(
     role: str,
     student_id: int | None,
 ) -> list[dict]:
-    services.get_lesson_for_actor(
-        db, lesson_id, role=role, student_id=student_id
-    )
-    rows = db.execute(
-        select(
-            LessonComment.id,
-            LessonComment.student_id,
-            Student.name.label("student_name"),
-            LessonComment.text,
-            LessonComment.created_at,
+    services.get_lesson_for_actor(db, lesson_id, role=role, student_id=student_id)
+    rows = (
+        db.execute(
+            select(
+                LessonComment.id,
+                LessonComment.student_id,
+                Student.name.label("student_name"),
+                LessonComment.text,
+                LessonComment.created_at,
+            )
+            .join(Student, Student.id == LessonComment.student_id)
+            .where(LessonComment.lesson_id == lesson_id)
+            .order_by(LessonComment.created_at, LessonComment.id)
         )
-        .join(Student, Student.id == LessonComment.student_id)
-        .where(LessonComment.lesson_id == lesson_id)
-        .order_by(LessonComment.created_at, LessonComment.id)
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     return [dict(row) for row in rows]
 
 
@@ -111,9 +106,7 @@ def create_lesson_comment(
     student_id: int | None,
     text: str,
 ) -> dict:
-    services.get_lesson_for_actor(
-        db, lesson_id, role=role, student_id=student_id
-    )
+    services.get_lesson_for_actor(db, lesson_id, role=role, student_id=student_id)
     if student_id is None:
         raise PermissionError("Only students with a profile can post comments")
     comment = LessonComment(

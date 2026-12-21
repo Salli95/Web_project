@@ -7,6 +7,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ai_service import update_course_embedding
+from config import settings
 from models import Course, Enrollment, Lesson, LessonProgress, Student, User
 from service_error import ServiceError
 from video_storage import delete_video_file
@@ -142,16 +144,9 @@ def get_course_detail(db: Session, course_id: str) -> dict:
 
 
 def _try_refresh_embedding(db: Session, course: Course) -> None:
-    """Invoke DevOps/AI embedding update when available without failing course saves."""
+    # The course transaction is already committed. Reindex can recover later.
     try:
-        import ai_service  # type: ignore[import-not-found]
-    except ImportError:
-        return
-    updater = getattr(ai_service, "update_course_embedding", None)
-    if not callable(updater):
-        return
-    try:
-        updater(db, course)
+        update_course_embedding(db, course)
     except Exception as exc:
         db.rollback()
         logger.warning(
@@ -509,6 +504,11 @@ def register_student(
     if len(cleaned_name) < 2:
         raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
     normalized_email = email.strip().lower()
+    if settings.is_production:
+        from seed_users import USERS
+
+        if normalized_email in {row[0] for row in USERS}:
+            raise ServiceError("EMAIL_TAKEN", "Reserved demo address")
     student = Student(name=cleaned_name, email=normalized_email)
     db.add(student)
     try:
