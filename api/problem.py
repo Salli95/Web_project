@@ -18,10 +18,28 @@ PROBLEMS = {
     "EMAIL_TAKEN": (409, "email-taken", "Email already in use"),
     "ALREADY_ENROLLED": (409, "already-enrolled", "Already enrolled"),
     "COURSE_ID_TAKEN": (409, "course-id-taken", "Course ID already in use"),
+    "COURSE_HAS_ENROLLMENTS": (
+        409,
+        "course-has-enrollments",
+        "Course has active enrollments",
+    ),
     "COURSE_NOT_FOUND": (404, "course-not-found", "Course not found"),
     "STUDENT_NOT_FOUND": (404, "student-not-found", "Student not found"),
+    "ENROLLMENT_NOT_FOUND": (404, "enrollment-not-found", "Enrollment not found"),
+    "LESSON_NOT_FOUND": (404, "lesson-not-found", "Lesson not found"),
+    "VIDEO_NOT_FOUND": (404, "video-not-found", "Video not found"),
+    "COMMENT_NOT_FOUND": (404, "comment-not-found", "Comment not found"),
+    "VIDEO_TOO_LARGE": (413, "video-too-large", "Video file too large"),
+    "UNSUPPORTED_VIDEO_TYPE": (
+        415,
+        "unsupported-video-type",
+        "Unsupported video format",
+    ),
     "INVALID_NAME": (422, "invalid-name", "Invalid name"),
     "RATE_LIMITED": (429, "rate-limited", "Too many requests"),
+    "AI_BAD_RESPONSE": (502, "ai-bad-response", "Invalid AI response"),
+    "AI_UNAVAILABLE": (503, "ai-unavailable", "AI service unavailable"),
+    "DB_UNAVAILABLE": (503, "db-unavailable", "Database unavailable"),
 }
 
 
@@ -73,7 +91,14 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(ServiceError)
     async def on_service_error(request: Request, exc: ServiceError):
         status, slug, title = PROBLEMS[exc.code]
-        return problem(request, status, title, detail=exc.message, type=BASE + slug)
+        return problem(
+            request,
+            status,
+            title,
+            detail=exc.message,
+            type=BASE + slug,
+            headers=exc.headers,
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def on_http_error(request: Request, exc: StarletteHTTPException):
@@ -101,23 +126,13 @@ def install(app: FastAPI) -> None:
             headers=exc.headers,
         )
 
-    @app.exception_handler(Exception)
-    async def on_unexpected_error(request: Request, exc: Exception):
-        return problem(
-            request,
-            500,
-            "Internal Server Error",
-            detail="An unexpected error occurred",
-            type=BASE + "internal-error",
-        )
-
     @app.exception_handler(RequestValidationError)
     async def on_validation_error(request: Request, exc: RequestValidationError):
         errors = [
             {
-                "in": str(err["loc"][0]),
-                "field": ".".join(str(part) for part in err["loc"][1:]),
-                "detail": err["msg"],
+                "field": ".".join(str(part) for part in err["loc"][1:])
+                or str(err["loc"][0]),
+                "message": err["msg"],
             }
             for err in exc.errors()
         ]
@@ -129,4 +144,23 @@ def install(app: FastAPI) -> None:
             text,
             type=BASE + "validation-error",
             errors=errors,
+        )
+
+    @app.exception_handler(Exception)
+    async def on_unexpected_error(request: Request, exc: Exception):
+        # Never leak tracebacks, SQL text, or connection details (SEC-12).
+        import logging
+
+        logging.getLogger("course_catalog").error(
+            "Unhandled error on %s %s: %s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return problem(
+            request,
+            500,
+            "Internal Server Error",
+            detail="An unexpected error occurred",
+            type=BASE + "internal-error",
         )

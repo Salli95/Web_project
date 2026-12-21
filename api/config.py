@@ -27,7 +27,17 @@ class Settings(BaseSettings):
 
     video_dir: str = "./videos"
     max_video_mb: int = Field(default=50, ge=1)
+
+    ai_mode: Literal["mock", "live"] = "mock"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=256, ge=1)
+    search_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+
+    @property
+    def max_video_bytes(self) -> int:
+        return self.max_video_mb * 1024 * 1024
 
     @property
     def allowed_origins(self) -> list[str]:
