@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     Browser -->|Pages and video| Web[Next.js]
-    Browser -->|Public reads and WebSocket| API[FastAPI]
+    Browser -->|WebSocket with ticket| API[FastAPI]
     Web -->|REST and GraphQL| API
     API --> DB[(PostgreSQL 18)]
     API --> Files[(Video volume)]
@@ -26,6 +26,10 @@ erDiagram
 ```
 
 Next.js reads the JWT from an `HttpOnly` cookie and sends it to FastAPI as a bearer token. FastAPI checks the user's role and ownership. Strawberry DataLoader batches related GraphQL reads to avoid one query per course. [Alembic migrations](../api/alembic/versions/) define the schema.
+
+The catalog filter changes the URL in the browser. Next.js reads the public catalog on the server. FastAPI also permits public GET requests from the configured frontend origin. Catalog, enrollment, lesson, statistics, favorites and comment lists use `page` and `page_size` (default 20, maximum 100). Next.js retrieves all pages when the screen needs the full list. Search and similar courses have their own `limit`.
+
+The UI uses Lucide for consistent SVG icons and class-variance-authority to share button styles across shadcn components. The official OpenAI SDK handles both generation and embeddings through separately configured endpoints.
 
 ## Permissions
 
@@ -76,7 +80,9 @@ On the 12 seed courses, `SEARCH_MIN_SCORE=0.25` keeps short queries and drops th
 | beginner | 0.258 |
 | paleobotany oceanography volcanology meteorology | 0.115 |
 
-For `gemini-embedding-2` (3,072 dimensions), three relevant Russian queries scored 0.655–0.684. Two unrelated queries peaked at 0.508. We chose 0.58 between those groups.
+For `gemini-embedding-2` (3,072 dimensions), the three Russian queries in [the demo](DEMO.md) scored 0.655–0.684 on their target courses. Two unrelated queries peaked at 0.508. We chose 0.58 between those groups. A score above the threshold does not guarantee relevance. For example, the broad query “Хранение и обработка данных” returned Scaling Web Backends at 0.583, while “проектирование таблиц и связей между ними” found PostgreSQL at 0.623.
+
+Each row stores the embedding model and a hash of the title, description and level. Search skips stale rows. Migration 0007 rejects empty vectors. Startup reindexes missing or stale rows, including vectors with the wrong length. A provider outage during indexing leaves saved course data intact. Run `python reindex.py` in the API container after recovery.
 
 ## Limits
 

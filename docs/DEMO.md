@@ -15,10 +15,13 @@ Use a fresh [local catalog](../README.md) and two browser profiles. Start as a g
 
 ## Live search
 
-Before the demo, check these prompts against the indexed catalog in `AI_MODE=live`.
+Use the semantic search field on `/assistant` with an indexed catalog in `AI_MODE=live`. The search on `/courses` matches titles only. These Russian prompts share no words with the English course descriptions. The original English examples are included for comparison.
 
 | Search | Expected course |
 |---|---|
+| Как развернуть сервис в контейнерах и сохранить данные после перезапуска? | Containers and Production Deployment |
+| Как защищать пароли и предотвращать подделку запросов? | Web Security Essentials |
+| Как отправлять события открытым вкладкам и восстанавливать оборванное соединение? | Real-Time Apps with WebSockets |
 | How can Docker keep data across restarts? | Containers and Production Deployment |
 | How do I prevent password leaks or forged browser requests? | Web Security Essentials |
 | How can browsers receive instant updates without polling? | Real-Time Apps with WebSockets |

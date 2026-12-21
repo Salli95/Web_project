@@ -50,6 +50,10 @@ python check_all.py
 
 ## Помощник
 
-Режим `mock` работает локально, без внешних вызовов. Примеры запросов — `React forms` и `FastAPI Python`. Для `live` задайте `AI_MODE=live`, `OPENAI_API_KEY`, `OPENAI_MODEL` и `OPENAI_EMBEDDING_MODEL` в серверном окружении и пересоздайте API. Этот режим может расходовать средства провайдера. При смене модели или размерности выполните `docker compose exec -T api python reindex.py`. Отсутствие ключа в `live` оставляет каталог доступным, а обращения к помощнику получают 503.
+В каталоге поиск идёт по названию. Для поиска по смыслу войдите в аккаунт и откройте `/assistant`. Режим `mock` работает локально, без внешних вызовов. Для него подходят `React forms` и `FastAPI Python`.
+
+Для `live` задайте на сервере `AI_MODE=live`, `OPENAI_API_KEY`, `OPENAI_MODEL` и `OPENAI_EMBEDDING_MODEL`. Адрес совместимого провайдера можно указать в `OPENAI_BASE_URL`. Если задан `GEMINI_API_KEY`, эмбеддинги получает Gemini, а модель выбирает `GEMINI_EMBEDDING_MODEL`. На публичном стенде используются `gemini-embedding-2`, `EMBEDDING_DIMENSIONS=3072` и `SEARCH_MIN_SCORE=0.58`. Порог зависит от модели и состава каталога.
+
+Пересоздайте API после изменения настроек. При запуске он обновит устаревшие векторы. Для повторной индексации после сбоя выполните `docker compose exec -T api python reindex.py`. Внешние вызовы могут быть платными. Без обоих ключей в `live` каталог доступен, а три маршрута помощника возвращают 503.
 
 [Архитектура](docs/ARCHITECTURE.md) · [План](docs/PROPOSAL.md) · [Показ на 7 минут](docs/DEMO.md) · [Команда](docs/TEAM.md) · [Журнал](docs/AI_USE.md)

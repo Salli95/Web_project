@@ -17,7 +17,7 @@ Three features earn one point each (FX-01).
 ```mermaid
 flowchart LR
     Browser -->|Pages and video| Web[Next.js]
-    Browser -->|Public reads and WebSocket| API[FastAPI]
+    Browser -->|WebSocket with ticket| API[FastAPI]
     Web -->|REST and GraphQL| API
     API --> DB[(PostgreSQL 18)]
     API --> Files[(Video volume)]
