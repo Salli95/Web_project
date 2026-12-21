@@ -53,10 +53,13 @@ export async function request(path: string, init: RequestInit = {}, auth = true)
   }
   if (typeof init.body === "string") headers.set("Content-Type", "application/json");
   let res: Response;
+  // Course writes can await an embedding. An answer can need retrieval and two generations.
+  const courseWrite = path.startsWith("/courses") && ["POST","PUT"].includes(init.method ?? "");
+  const timeout = path.startsWith("/ai/") ? 60000 : path.startsWith("/search?") || courseWrite ? 25000 : 12000;
   try {
     res = await fetch(API_URL + path, {
       ...init, headers, redirect: "error", cache: "no-store",
-      signal: init.signal ?? AbortSignal.timeout(path.startsWith("/ai/") ? 45000 : 12000),
+      signal: init.signal ?? AbortSignal.timeout(timeout),
     });
   } catch {
     throw new ApiError(503);
@@ -72,4 +75,16 @@ export async function api<T>(path: string, init?: RequestInit, auth = true): Pro
   const res = await request(path, init, auth);
   if (res.status === 204) return undefined as T;
   return res.json().catch(() => { throw new ApiError(502); });
+}
+
+// These screens need the entire list, including enrollments beyond the first page.
+export async function allPages<T>(path: string, auth = true): Promise<T[]> {
+  const items: T[] = [];
+  const size = 100;
+  for (let page = 1; ; page++) {
+    const batch = await api<T[]>(`${path}?page=${page}&page_size=${size}`, {}, auth);
+    if (!Array.isArray(batch)) throw new ApiError(502);
+    items.push(...batch);
+    if (batch.length < size) return items;
+  }
 }

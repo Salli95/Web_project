@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ai_service import update_course_embedding
 from config import settings
 from models import Course, Enrollment, Lesson, LessonProgress, Student, User
+from schemas import validate_student_email
 from service_error import ServiceError
 from video_storage import delete_video_file
 
@@ -297,7 +298,7 @@ def is_enrolled(db: Session, course_id: str, student_id: int | None) -> bool:
 
 
 def list_course_lessons(
-    db: Session, course_id: str, *, is_admin: bool
+    db: Session, course_id: str, *, is_admin: bool, offset: int, limit: int
 ) -> list[dict]:
     if db.get(Course, course_id) is None:
         raise ServiceError("COURSE_NOT_FOUND", "Course not found")
@@ -308,7 +309,7 @@ def list_course_lessons(
     )
     if not is_admin:
         stmt = stmt.where(Lesson.video_key.is_not(None))
-    lessons = db.scalars(stmt).all()
+    lessons = db.scalars(stmt.offset(offset).limit(limit)).all()
     if is_admin:
         return [serialize_lesson_admin(lesson) for lesson in lessons]
     return [serialize_lesson_public(lesson) for lesson in lessons]
@@ -489,7 +490,12 @@ def create_student(db: Session, name: str, email: str) -> Student:
     cleaned_name = name.strip()
     if len(cleaned_name) < 2:
         raise ServiceError("INVALID_NAME", "Name must have at least 2 characters")
-    student = Student(name=cleaned_name, email=email.strip().lower())
+    # GraphQL's String input must satisfy the same contract as REST StudentOut.
+    try:
+        normalized = validate_student_email(email).lower()
+    except ValueError as exc:
+        raise ServiceError("INVALID_EMAIL", "Invalid email address") from exc
+    student = Student(name=cleaned_name, email=normalized)
     db.add(student)
     commit(db)
     db.refresh(student)

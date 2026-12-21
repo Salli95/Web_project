@@ -19,7 +19,7 @@ export const currentUser = cache(async () => {
 
 export async function verifySession(next: string) {
   const user = await currentUser();
-  if (!user) redirect(loginUrl(safePath(next), Boolean(await readToken())));
+  if (!user) redirect(loginUrl(safePath(next), true));
   return user;
 }
 

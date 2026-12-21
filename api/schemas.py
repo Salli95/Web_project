@@ -9,7 +9,7 @@ CourseLevel = Literal["beginner", "intermediate", "advanced"]
 SLUG_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
-def _validate_email(value: str) -> str:
+def validate_student_email(value: str) -> str:
     """Validate email syntax while allowing RFC 2606 .test domains (QA-02)."""
     try:
         return validate_email(
@@ -19,7 +19,7 @@ def _validate_email(value: str) -> str:
         raise ValueError(str(exc)) from None
 
 
-EmailAddress = Annotated[str, AfterValidator(_validate_email)]
+EmailAddress = Annotated[str, AfterValidator(validate_student_email)]
 
 
 class CamelModel(BaseModel):

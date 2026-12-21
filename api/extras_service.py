@@ -10,12 +10,14 @@ import services
 from services import ServiceError, commit
 
 
-def list_favorites(db: Session, student_id: int) -> list[dict]:
+def list_favorites(db: Session, student_id: int, *, offset: int, limit: int) -> list[dict]:
     stmt = (
         services.course_with_aggregates_query()
         .join(Favorite, Favorite.course_id == Course.id)
         .where(Favorite.student_id == student_id)
         .order_by(Favorite.created_at.desc(), Course.id)
+        .offset(offset)
+        .limit(limit)
     )
     return [dict(row) for row in db.execute(stmt).mappings().all()]
 
@@ -77,6 +79,8 @@ def list_lesson_comments(
     *,
     role: str,
     student_id: int | None,
+    offset: int,
+    limit: int,
 ) -> list[dict]:
     services.get_lesson_for_actor(db, lesson_id, role=role, student_id=student_id)
     rows = (
@@ -91,6 +95,8 @@ def list_lesson_comments(
             .join(Student, Student.id == LessonComment.student_id)
             .where(LessonComment.lesson_id == lesson_id)
             .order_by(LessonComment.created_at, LessonComment.id)
+            .offset(offset)
+            .limit(limit)
         )
         .mappings()
         .all()

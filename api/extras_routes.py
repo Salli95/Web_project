@@ -11,6 +11,7 @@ import extras_service
 import problem
 from auth import CurrentUser
 from db import get_db
+from pagination import Page
 from rate_limit import comment_limiter
 from schemas import CamelModel, CourseOut, StrictCamelModel
 
@@ -55,11 +56,11 @@ def _require_student_id(user: CurrentUser) -> int:
     "/favorites",
     response_model=list[CourseOut],
     summary="List the signed-in student's favorite courses",
-    responses=problem.errors(401, 403),
+    responses=problem.errors(401, 403, 422),
 )
-def list_favorites(db: SessionDep, user: CurrentUser):
+def list_favorites(db: SessionDep, user: CurrentUser, p: Page):
     student_id = _require_student_id(user)
-    return extras_service.list_favorites(db, student_id)
+    return extras_service.list_favorites(db, student_id, **p)
 
 
 @router.put(
@@ -104,12 +105,12 @@ def similar_courses(
     "/lessons/{lesson_id}/comments",
     response_model=list[CommentOut],
     summary="List comments for a lesson (same access rules as viewing the lesson)",
-    responses=problem.errors(401, 403, 404),
+    responses=problem.errors(401, 403, 404, 422),
 )
-def list_lesson_comments(lesson_id: int, db: SessionDep, user: CurrentUser):
+def list_lesson_comments(lesson_id: int, db: SessionDep, user: CurrentUser, p: Page):
     try:
         return extras_service.list_lesson_comments(
-            db, lesson_id, role=user.role, student_id=user.student_id
+            db, lesson_id, role=user.role, student_id=user.student_id, **p
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None

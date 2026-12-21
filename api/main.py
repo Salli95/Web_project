@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func, select, text
@@ -25,6 +25,7 @@ from auth import AdminUser, CurrentUser, OptionalUser, can_access_student
 from config import settings
 from db import get_db
 from models import Course, Enrollment, Lesson, Student
+from pagination import Page
 from schemas import (
     CourseCreateIn,
     CourseLevel,
@@ -88,15 +89,6 @@ app.include_router(ws.router)
 app.include_router(graphql_app, prefix="/graphql")
 
 
-def pagination(
-    page: Annotated[int, Query(ge=1, description="Page number, starting from 1")] = 1,
-    page_size: Annotated[
-        int, Query(ge=1, le=100, description="Items per page (1-100)")
-    ] = 20,
-) -> dict[str, int]:
-    return {"offset": (page - 1) * page_size, "limit": page_size}
-
-
 def enrollment_details():
     return (
         select(
@@ -152,11 +144,11 @@ def read_me(user: CurrentUser):
 def list_courses(
     response: Response,
     db: SessionDep,
+    p: Page,
     is_elective: bool | None = None,
     level: CourseLevel | None = None,
     sort: Literal["popular", "title"] = "popular",
     q: str | None = None,
-    p: dict = Depends(pagination),
 ):
     rows, total = services.list_courses(
         db,
@@ -312,23 +304,24 @@ def delete_enrollment(
     "/enrollments",
     response_model=list[EnrollmentDetail],
     summary="List all enrollments (admin only)",
-    responses=problem.errors(401, 403),
+    responses=problem.errors(401, 403, 422),
 )
-def list_enrollments(db: SessionDep, _: AdminUser):
-    return db.execute(enrollment_details()).all()
+def list_enrollments(db: SessionDep, _: AdminUser, p: Page):
+    stmt = enrollment_details().offset(p["offset"]).limit(p["limit"])
+    return db.execute(stmt).all()
 
 
 @app.get(
     "/courses/{course_id}/lessons",
     response_model=list[LessonAdminOut | LessonPublicOut],
     summary="List lessons of a course (public view hides drafts and file metadata)",
-    responses=problem.errors(404),
+    responses=problem.errors(404, 422),
 )
 def list_course_lessons(
-    course_id: str, db: SessionDep, user: OptionalUser
+    course_id: str, db: SessionDep, user: OptionalUser, p: Page
 ):
     is_admin = user is not None and user.role == "admin"
-    items = services.list_course_lessons(db, course_id, is_admin=is_admin)
+    items = services.list_course_lessons(db, course_id, is_admin=is_admin, **p)
     model = LessonAdminOut if is_admin else LessonPublicOut
     payload = [
         model.model_validate(item).model_dump(by_alias=True) for item in items
@@ -564,14 +557,17 @@ def get_course_progress(
     "/stats/courses",
     response_model=list[CourseStats],
     summary="Get enrollment counts per course",
+    responses=problem.errors(422),
 )
-def course_stats(db: SessionDep):
+def course_stats(db: SessionDep, p: Page):
     enrolled = func.count(Enrollment.id).label("enrolled")
     stmt = (
         select(Course.id.label("course_id"), enrolled)
         .outerjoin(Course.enrollments)
         .group_by(Course.id)
         .order_by(enrolled.desc(), Course.id)
+        .offset(p["offset"])
+        .limit(p["limit"])
     )
     return db.execute(stmt).all()
 
@@ -597,11 +593,11 @@ def get_student(student_id: int, db: SessionDep, user: CurrentUser):
     summary="List enrollments of a student (owner or admin)",
     responses=problem.errors(401, 403, 404, 422),
 )
-def list_student_enrollments(student_id: int, db: SessionDep, user: CurrentUser):
+def list_student_enrollments(student_id: int, db: SessionDep, user: CurrentUser, p: Page):
     if not can_access_student(user, student_id):
         raise HTTPException(403, "You can access only your own enrollments")
     student = db.get(Student, student_id)
     if student is None:
         raise services.ServiceError("STUDENT_NOT_FOUND", "Student not found")
     stmt = enrollment_details().where(Enrollment.student_id == student_id)
-    return db.execute(stmt).all()
+    return db.execute(stmt.offset(p["offset"]).limit(p["limit"])).all()

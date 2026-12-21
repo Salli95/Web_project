@@ -6,7 +6,10 @@ import { readToken } from "@/lib/session";
 type Context = { params: Promise<{id: string}> };
 
 function error(status: number) {
-  return Response.json({ status, title: new ApiError(status).message }, {
+  const title = new ApiError(status).message;
+  const type = status === 422 ? "https://example.com/problems/validation-error" : "about:blank";
+  const errors = status === 422 ? [{ field: "body", message: "Выберите видеофайл." }] : undefined;
+  return Response.json({ type, status, title, errors }, {
     status, headers: { "Content-Type": "application/problem+json", "Cache-Control": "no-store" },
   });
 }

@@ -428,4 +428,8 @@ if not settings.introspection_enabled:
 schema = strawberry.Schema(
     query=Query, mutation=Mutation, extensions=extensions
 )
-graphql_app = GraphQLRouter(schema, context_getter=get_context)
+graphql_app = GraphQLRouter(
+    schema,
+    context_getter=get_context,
+    graphql_ide=None if settings.is_production else "graphiql",
+)
