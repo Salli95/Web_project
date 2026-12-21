@@ -2,21 +2,24 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 
 from graphql_api import graphql_app
 
 import auth
 import counter
+import logging
 import problem
 import services
+import video_storage
 from auth import AdminUser, CurrentUser, OptionalUser, can_access_student
 from config import settings
 from db import get_db
-from models import Course, Enrollment, Student
+from models import Course, Enrollment, Lesson, Student
 from schemas import (
     CourseCreateIn,
     CourseLevel,
@@ -324,6 +327,124 @@ def update_lesson(
 def delete_lesson(lesson_id: int, db: SessionDep, _: AdminUser):
     services.delete_lesson(db, lesson_id)
     return Response(status_code=204)
+
+
+@app.put(
+    "/lessons/{lesson_id}/video",
+    response_model=LessonAdminOut,
+    summary="Upload or replace a lesson video as a raw byte stream (admin only)",
+    responses=problem.errors(401, 403, 404, 413, 415),
+)
+async def upload_lesson_video(
+    lesson_id: int,
+    request: Request,
+    db: SessionDep,
+    _: AdminUser,
+):
+    # Verify lesson existence and admin role BEFORE reading the request body (SEC-14).
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+
+    try:
+        video_key, video_type, video_size = await video_storage.save_video_stream(
+            request.stream()
+        )
+    except ClientDisconnect:
+        raise services.ServiceError(
+            "UNSUPPORTED_VIDEO_TYPE", "Upload was interrupted"
+        ) from None
+
+    old_video_key = lesson.video_key
+    lesson.video_key = video_key
+    lesson.video_type = video_type
+    lesson.video_size = video_size
+    try:
+        services.commit(db)
+    except Exception:
+        # Never leave orphan video files behind if the database write fails (SEC-14).
+        video_storage.delete_video_file(video_key)
+        raise
+
+    if old_video_key and old_video_key != video_key:
+        video_storage.delete_video_file(old_video_key)
+
+    db.refresh(lesson)
+    return services.serialize_lesson_admin(lesson)
+
+
+@app.get(
+    "/lessons/{lesson_id}/video",
+    summary="Stream a lesson video with HTTP Range support (200 / 206 / 416)",
+    responses={
+        200: {"content": {"video/mp4": {}, "video/webm": {}}},
+        206: {"content": {"video/mp4": {}, "video/webm": {}}},
+        **problem.errors(401, 403, 404, 416),
+    },
+)
+def stream_lesson_video(
+    lesson_id: int,
+    request: Request,
+    db: SessionDep,
+    user: CurrentUser,
+):
+    try:
+        lesson = services.get_lesson_for_actor(
+            db, lesson_id, role=user.role, student_id=user.student_id
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+
+    if not lesson.video_key or not lesson.video_type:
+        raise services.ServiceError("VIDEO_NOT_FOUND", "Video not found")
+
+    path = video_storage.resolve_video_path(lesson.video_key)
+    if path is None or not path.is_file():
+        logging.getLogger("course_catalog.video").error(
+            "Missing video asset for lesson_id=%s", lesson_id
+        )
+        raise services.ServiceError("VIDEO_NOT_FOUND", "Video not found")
+
+    file_size = path.stat().st_size
+    media_type = video_storage.media_type_for(lesson.video_type)
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private",
+    }
+
+    range_header = request.headers.get("range")
+    if range_header is None:
+        return StreamingResponse(
+            video_storage.iter_file_range(path, 0, file_size - 1),
+            status_code=200,
+            media_type=media_type,
+            headers={**base_headers, "Content-Length": str(file_size)},
+        )
+
+    parsed = video_storage.parse_range_header(range_header, file_size)
+    if parsed is None:
+        return problem.problem(
+            request,
+            416,
+            "Range Not Satisfiable",
+            detail="Requested byte range is outside the video file",
+            type=problem.BASE + "range-not-satisfiable",
+            headers={"Content-Range": f"bytes */{file_size}"},
+        )
+
+    start, end = parsed
+    content_length = end - start + 1
+    return StreamingResponse(
+        video_storage.iter_file_range(path, start, end),
+        status_code=206,
+        media_type=media_type,
+        headers={
+            **base_headers,
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Content-Length": str(content_length),
+        },
+    )
 
 
 @app.put(
