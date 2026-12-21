@@ -1,51 +1,35 @@
+import { ArrowUpRight, Clock3, Heart, PlaySquare, GraduationCap } from "lucide-react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { levels, duration, courseUrl, count, type Course } from "@/lib/courses";
+import { Favorite } from "./Favorite";
+import { Cover } from "./Artwork";
+import { Card } from "./ui/card";
+import type { CurrentUser } from "@/lib/dal";
 
-type CourseCardProps = {
-  id: string;
-  title: string;
-  description: string;
-  credits: number;
-  likes: number;
-};
+export function CourseCard({ course, saved, role }: { course: Course; saved: boolean; role?: CurrentUser["role"] }) {
+  return <Card className="course-card">
+    <div className="card-art">
+      <Cover id={course.id}/>
+      <span className="badge">{levels[course.level]}</span>
+      {role !== "admin" && <div className="save"><Favorite id={course.id} saved={saved} guest={!role}/></div>}
+    </div>
+    <div className="card-body">
+      <div className="spread"><span className="meta">{course.isElective ? "Факультатив" : "Обязательный"}</span>
+        <span className="row likes"><Heart size={16}/>{course.likes}</span></div>
+      <h2><Link href={courseUrl(course.id)}>{course.title}</Link></h2>
+      <p>{course.description}</p>
+      <div className="metrics">
+        <span><PlaySquare/>{count(course.lessonsCount ?? 0, "урок", "урока", "уроков")}</span>
+        <span><Clock3/>{duration(course.durationSeconds)}</span>
+        <span><GraduationCap/>{count(course.credits,"кредит","кредита","кредитов")}</span>
+        <ArrowUpRight className="jump" aria-hidden/>
+      </div>
+    </div>
+  </Card>;
+}
 
-export default function CourseCard({
-  id,
-  title,
-  description,
-  credits,
-  likes,
-}: CourseCardProps) {
-  return (
-    <Link href={`/courses/${id}`} className="block h-full">
-      <Card className="h-full flex flex-col justify-between bg-slate-900 border-slate-800 hover:border-slate-700 transition-colors rounded-lg">
-        <div>
-          <CardHeader className="p-5 pb-2">
-            <CardTitle className="text-base font-semibold text-slate-100">
-              {title}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-5 pb-4">
-            <p className="text-sm text-slate-400 line-clamp-2 leading-snug">
-              {description}
-            </p>
-          </CardContent>
-        </div>
-
-        <CardContent className="px-5 pb-5 pt-0">
-          <div className="flex items-center justify-between pt-3 border-t border-slate-800/60 text-xs text-slate-400">
-            <span>{credits} ECTS</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs text-slate-300 hover:text-white hover:bg-slate-800"
-            >
-              ❤️ {likes}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </Link>
-  );
+export function Cards({ courses, favorites = [], role }: { courses: Course[]; favorites?: Course[]; role?: CurrentUser["role"] }) {
+  const ids = new Set(favorites.map(f => f.id));
+  return <div className="cards">{courses.map(course =>
+    <CourseCard key={course.id} course={course} role={role} saved={ids.has(course.id)}/>)}</div>;
 }

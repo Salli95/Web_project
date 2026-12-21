@@ -1,18 +1,12 @@
 import { verifySession } from "@/lib/dal";
 import { logout } from "./actions";
+import { LogOut, UserRound } from "lucide-react";
 
-export default async function AccountPage() {
-  const user = await verifySession();
-
-  return (
-    <main className="mx-auto max-w-2xl p-6">
-      <h1 className="text-2xl font-bold">Account</h1>
-      <p className="mt-2">
-        {user.email} · role: {user.role}
-      </p>
-      <form action={logout} className="mt-4">
-        <button className="rounded border px-3 py-1">Log out</button>
-      </form>
-    </main>
-  );
+export default async function Account() {
+  const user = await verifySession("/account");
+  return <section className="panel auth stack">
+    <UserRound size={32}/><h1>Мой профиль</h1>
+    <p>{user.email}</p><p>{user.role === "admin" ? "Администратор" : "Студент"}</p>
+    <form action={logout}><button className="btn secondary">Выйти <LogOut size={18}/></button></form>
+  </section>;
 }

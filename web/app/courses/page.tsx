@@ -1,28 +1,17 @@
-import { getCourses } from "@/lib/courses";
-import CourseCard from "@/components/CourseCard";
+import { HeroArt } from "@/components/Artwork";
+import { CatalogControls } from "@/components/ElectiveFilter";
+import { Cards } from "@/components/CourseCard";
+import { Empty } from "@/components/Common";
+import { currentUser, pageData } from "@/lib/dal";
+import { catalog, favorites, filters, optional, type Params } from "@/lib/data";
 
-export default async function CoursesPage() {
-  const courses = await getCourses();
-
-  return (
-    <main className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-100">Courses</h1>
-        <p className="text-sm text-slate-400">Select a course to view details.</p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {courses.map((course) => (
-          <CourseCard
-            key={course.id}
-            id={course.id}
-            title={course.title}
-            description={course.description}
-            credits={course.credits}
-            likes={course.likes}
-          />
-        ))}
-      </div>
-    </main>
-  );
+export default async function Courses({ searchParams }: { searchParams: Promise<Params> }) {
+  const params = filters(await searchParams);
+  const [{ courses, total }, user, saved] = await pageData(Promise.all([
+    catalog(params), currentUser(), optional(favorites(), []),
+  ]), "/courses?" + params);
+  return <CatalogControls query={params.toString()} total={total} size={courses.length} artwork={<HeroArt/>}>
+    {courses.length ? <Cards courses={courses} favorites={saved} role={user?.role}/> :
+      <Empty title="Курсы не найдены" message="Попробуйте другое название или измените фильтры." label="Все курсы"/>}
+  </CatalogControls>;
 }

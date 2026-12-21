@@ -1,13 +1,9 @@
-export default function AboutPage() {
-  return (
-    <main className="space-y-4 max-w-2xl">
-      <h1 className="text-2xl font-bold text-slate-100">About This Catalog</h1>
-      <p className="text-slate-300 leading-relaxed">
-        This application was built as part of Lab 2 for the “Advanced Web Technologies” course.
-      </p>
-      <p className="text-slate-300 leading-relaxed">
-        It showcases file-based routing with Next.js 16 App Router, React Server Components, dynamic routes, Tailwind CSS, and shadcn/ui.
-      </p>
-    </main>
-  );
+import Link from "next/link";
+import { HeroArt } from "@/components/Artwork";
+
+export default function About() {
+  return <section className="hero">
+    <div><h1>О Курсоре</h1><p>Здесь собраны видеокурсы по IT. Откройте программу, посмотрите вводный урок и запишитесь, чтобы сохранять прогресс.</p>
+      <Link className="btn" href="/courses">Выбрать курс</Link></div><HeroArt/>
+  </section>;
 }
