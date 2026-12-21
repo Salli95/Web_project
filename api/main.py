@@ -56,6 +56,11 @@ async def lifespan(_: FastAPI):
         ws.hub.set_loop(None)
 
 
+VIDEO_CONTENT = {
+    mime: {"schema": {"type": "string", "format": "binary"}}
+    for mime in ("video/mp4", "video/webm")
+}
+
 app = FastAPI(
     title="Course Catalog API",
     lifespan=lifespan,
@@ -70,8 +75,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Range"],
+    allow_methods=["GET"],
+    allow_headers=["Content-Type"],
     expose_headers=["X-Total-Count", "X-SQL-Queries", "Retry-After"],
 )
 
@@ -108,13 +113,9 @@ def enrollment_details():
     )
 
 
-@app.get("/", summary="API status root")
-def read_root():
-    return {"message": "Course Catalog API is running"}
-
-
 @app.get(
     "/health",
+    response_model=dict[str, str],
     summary="Check API and database connectivity",
     responses=problem.errors(503),
 )
@@ -407,6 +408,7 @@ def delete_lesson(lesson_id: int, db: SessionDep, _: AdminUser):
     "/lessons/{lesson_id}/video",
     response_model=LessonAdminOut,
     summary="Upload or replace a lesson video as a raw byte stream (admin only)",
+    openapi_extra={"requestBody": {"required": True, "content": VIDEO_CONTENT}},
     responses=problem.errors(401, 403, 404, 413, 415),
 )
 async def upload_lesson_video(
@@ -449,10 +451,11 @@ async def upload_lesson_video(
 
 @app.get(
     "/lessons/{lesson_id}/video",
+    response_class=StreamingResponse,
     summary="Stream a lesson video with HTTP Range support (200 / 206 / 416)",
     responses={
-        200: {"content": {"video/mp4": {}, "video/webm": {}}},
-        206: {"content": {"video/mp4": {}, "video/webm": {}}},
+        200: {"content": VIDEO_CONTENT},
+        206: {"content": VIDEO_CONTENT},
         **problem.errors(401, 403, 404, 416),
     },
 )

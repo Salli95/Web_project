@@ -3,6 +3,7 @@
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
+from sqlalchemy.exc import OperationalError, InterfaceError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -88,9 +89,16 @@ def problem(
 
 
 def install(app: FastAPI) -> None:
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def on_database_failure(request: Request, exc: Exception):
+        return problem(request, 503, "Database unavailable", type=BASE + "db-unavailable")
+
     @app.exception_handler(ServiceError)
     async def on_service_error(request: Request, exc: ServiceError):
         status, slug, title = PROBLEMS[exc.code]
+        if status == 429:
+            log_security_event(status, "rate_limited", user_id=getattr(request.state, "user_id", None), path=request.url.path)
         return problem(
             request,
             status,
@@ -98,6 +106,7 @@ def install(app: FastAPI) -> None:
             detail=exc.message,
             type=BASE + slug,
             headers=exc.headers,
+            **({"errors": [{"field": "name", "message": exc.message}]} if status == 422 else {}),
         )
 
     @app.exception_handler(StarletteHTTPException)

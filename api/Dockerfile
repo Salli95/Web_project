@@ -20,8 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --system --gid 10001 appgroup \
     && useradd --system --uid 10001 --gid appgroup --no-create-home appuser \
-    && mkdir -p "${VIDEO_DIR}" \
-    && chown -R appuser:appgroup "${VIDEO_DIR}"
+    && mkdir -p /data/keys /data/videos \
+    && chown -R appuser:appgroup /data
 
 COPY --from=builder /opt/venv /opt/venv
 

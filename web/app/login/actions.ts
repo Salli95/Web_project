@@ -27,7 +27,7 @@ export async function authenticate(register: boolean, next: string, form: FormDa
         method: "POST", body: new URLSearchParams({ username: email, password }),
       }, false)).access_token;
     if (!token) throw new ApiError(502);
-    await saveToken(token, 15 * 60);
+    await saveToken(token, Number(process.env.ACCESS_TOKEN_MINUTES || 15) * 60);
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { error: "Неверная почта или пароль." };
     return feedback(e);

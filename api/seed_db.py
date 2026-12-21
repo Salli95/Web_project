@@ -4,8 +4,7 @@ Unlike seed.sql / seed_users.py (which TRUNCATE tables), this script only
 inserts starter data when missing, so restarts preserve existing data and
 never create duplicate rows or duplicate video files.
 
-To add the playable demo clip required by FR-08 (<= 500 KiB):
-    ffmpeg -f lavfi -i testsrc=duration=5:size=320x240:rate=15 -pix_fmt yuv420p api/seed/sample.mp4
+The bundled clip in seed/sample.mp4 is a six-second H.264 test pattern.
 """
 
 from pathlib import Path
@@ -281,6 +280,10 @@ def _seed_catalog(db) -> None:
             db.add(Course(**item))
             added_courses += 1
 
+    if settings.is_production:
+        db.flush()
+        return
+
     existing_students = {
         s.email: s for s in db.scalars(select(Student)).all()
     }
@@ -361,6 +364,9 @@ def _seed_lessons_and_progress(db) -> None:
 
     db.flush()
 
+    if settings.is_production:
+        return
+
     student_by_email = {
         s.email: s.id for s in db.scalars(select(Student)).all()
     }
@@ -392,12 +398,13 @@ def _seed_lessons_and_progress(db) -> None:
 
 def _seed_users(db) -> None:
     if settings.is_production:
-        if not settings.admin_email or not settings.admin_password:
-            print(
-                "production mode: ADMIN_EMAIL / ADMIN_PASSWORD not set; "
-                "skipping admin creation (demo users are disabled per SEC-11)"
-            )
-            return
+        demo_addresses = [row[0] for row in USERS]
+        if settings.admin_email.strip().lower() in demo_addresses or any(
+            settings.admin_password == row[3] for row in USERS
+        ):
+            raise RuntimeError("Use separate production administrator credentials")
+        if db.scalar(select(User.id).where(User.email.in_(demo_addresses))):
+            raise RuntimeError("Demo accounts detected. Use a separate production database.")
         admin_email = settings.admin_email.strip().lower()
         existing = db.scalar(select(User).where(User.email == admin_email))
         if existing is None:
@@ -410,6 +417,8 @@ def _seed_users(db) -> None:
                 )
             )
             print("production mode: created initial admin account")
+        elif existing.role != "admin":
+            raise RuntimeError("ADMIN_EMAIL belongs to a student")
         else:
             print("production mode: admin account already exists")
         return
@@ -442,8 +451,13 @@ def _seed_users(db) -> None:
 
 def seed_if_empty() -> None:
     with SessionLocal() as db:
-        _seed_catalog(db)
-        _seed_lessons_and_progress(db)
+        # Production gets a starter catalog once, never demo identities or progress.
+        if not settings.is_production or (
+            not db.scalar(select(Course.id).limit(1))
+            and not db.scalar(select(User.id).limit(1))
+        ):
+            _seed_catalog(db)
+            _seed_lessons_and_progress(db)
         _seed_users(db)
         db.commit()
 

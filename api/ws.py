@@ -155,7 +155,13 @@ async def websocket_endpoint(websocket: WebSocket):
     hub.add(user_id, websocket)
     try:
         while True:
-            raw = await websocket.receive_text()
+            frame = await websocket.receive()
+            if frame["type"] == "websocket.disconnect":
+                return
+            raw = frame.get("text")
+            if raw is None:
+                await websocket.close(code=1008)
+                return
             if len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:
                 await websocket.close(code=1008, reason="Message too large")
                 return
