@@ -55,7 +55,7 @@ export async function request(path: string, init: RequestInit = {}, auth = true)
   let res: Response;
   // Course writes can await an embedding. An answer can need retrieval and two generations.
   const courseWrite = path.startsWith("/courses") && ["POST","PUT"].includes(init.method ?? "");
-  const timeout = path.startsWith("/ai/") ? 60000 : path.startsWith("/search?") || courseWrite ? 25000 : 12000;
+  const timeout = path.startsWith("/ai/") ? 120000 : path.startsWith("/search?") || courseWrite ? 25000 : 12000;
   try {
     res = await fetch(API_URL + path, {
       ...init, headers, redirect: "error", cache: "no-store",

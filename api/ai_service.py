@@ -21,6 +21,7 @@ from service_error import ServiceError
 PROMPTS = Path(__file__).with_name("prompts")
 EMPTY = "В каталоге нет подходящих курсов"
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GENERATION_TIMEOUT = 45.0
 
 
 class Item(BaseModel):
@@ -99,6 +100,16 @@ def report(model: str, start: float, tokens: int) -> None:
     )
 
 
+def report_provider_error(operation: str, error: OpenAIError) -> None:
+    # Provider messages can contain request data or credentials.
+    print(json.dumps({
+        "event": "ai_provider_error",
+        "operation": operation,
+        "error": type(error).__name__,
+        "status": getattr(error, "status_code", None),
+    }))
+
+
 def bag(text: str) -> list[float]:
     vector = [0.0] * settings.embedding_dimensions
     for word in re.findall(r"\w+", text.casefold()):
@@ -126,7 +137,10 @@ def embed(text: str) -> list[float]:
         ):
             raise unavailable()
         return vector
-    except (OpenAIError, IndexError, AttributeError, ValueError, TypeError):
+    except OpenAIError as error:
+        report_provider_error("embedding", error)
+        raise unavailable() from None
+    except (IndexError, AttributeError, ValueError, TypeError):
         raise unavailable() from None
     finally:
         report(embedding_model(), start, tokens)
@@ -219,13 +233,15 @@ def generate(prompt: str, data: dict, validate):
                 text={"format": {"type": "json_object"}},
                 max_output_tokens=900,
                 store=False,
+                timeout=GENERATION_TIMEOUT,
             )
             tokens = response.usage.total_tokens if response.usage else 0
             raw = response.output_text
             if not isinstance(raw, str):
                 raise ValueError("Missing output")
             return validate(raw)
-        except OpenAIError:
+        except OpenAIError as error:
+            report_provider_error("generation", error)
             raise unavailable() from None
         except (ValidationError, ValueError):
             continue
