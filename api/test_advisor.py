@@ -59,6 +59,7 @@ class AdvisorTest(unittest.TestCase):
         self.assertEqual(result["recommendations"], [good])
         self.assertEqual(call.call_count, 2)
         args = call.call_args.kwargs
+        self.assertEqual(args["timeout"], ai.GENERATION_TIMEOUT)
         self.assertNotIn("interests for testing", args["instructions"])
         for course in json.loads(args["input"][0]["content"])["courses"]:
             self.assertEqual(
@@ -82,16 +83,23 @@ class AdvisorTest(unittest.TestCase):
         )
         call = self.sdk.responses.create
         call.side_effect = RateLimitError("quota", response=response, body=None)
-        with self.assertRaises(ServiceError) as failed:
+        with (
+            patch.object(ai, "report_provider_error") as report_error,
+            self.assertRaises(ServiceError) as failed,
+        ):
             ai.recommend_courses(self.db, self.user, "React")
         self.assertEqual(failed.exception.code, "AI_UNAVAILABLE")
+        self.assertEqual(report_error.call_args.args[0], "generation")
         call.assert_called_once()
 
     def test_timeout(self):
         self.sdk.embeddings.create.side_effect = APITimeoutError(
             request=httpx.Request("POST", "https://example.test/embeddings")
         )
-        with self.assertRaises(ServiceError) as failed:
+        with (
+            patch.object(ai, "embedding_client", return_value=self.sdk),
+            self.assertRaises(ServiceError) as failed,
+        ):
             ai.search_courses(self.db, "React", 5)
         self.assertEqual(failed.exception.code, "AI_UNAVAILABLE")
         self.sdk.embeddings.create.assert_called_once()
